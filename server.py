@@ -23,17 +23,22 @@ from aiohttp import web
 import analisi
 import dati
 import model
+import riassunto
 import sito
 from dati import CACHE, DATA, leggi, log, scrivi
 from fonti import Fonti, NonDisponibile, completa_sigle, iso, ts
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("F1LIVE_PORT") or 8781)   # Serie A Live usa 8765 e seguenti, una per campionato
-VERSIONE = "2026-11-09.1"
+VERSIONE = "2026-12-22.1"
 CLOUD = "--cloud" in sys.argv
-ANNO = int(os.environ.get("F1LIVE_ANNO") or 2026)
+ANNO = None            # la stagione in corso: la decide scegli_anno, non si scrive a mano
+ANNO_FISSO = int(os.environ.get("F1LIVE_ANNO") or 0)
+ANTICIPO = 14 * 86400  # la stagione nuova prende il posto della vecchia due settimane prima del primo weekend
 SITE_DIR = Path(os.environ.get("F1LIVE_SITE_DIR") or DATA / "sito")
-FILE_STAGIONE = CACHE / f"stagione-{ANNO}.json"
+FILE_STAGIONE = None
+FILE_PROSSIMA = CACHE / "prossima.json"
+ARCHIVIO = DATA / "archivio"
 FILE_STORIA = CACHE / "circuiti.json"
 FILE_METEO = CACHE / "meteo.json"
 FILE_PARAMETRI = CACHE / "parametri.json"
@@ -48,6 +53,29 @@ EXTRA = leggi(FILE_EXTRA, {}) or {}
 
 def salva_extra():
     scrivi(FILE_EXTRA, EXTRA)
+
+
+def imposta_anno(anno):
+    global ANNO, FILE_STAGIONE
+    ANNO, FILE_STAGIONE = anno, CACHE / f"stagione-{anno}.json"
+
+
+def scegli_anno(adesso):
+    """La stagione da mostrare. Finita l'ultima gara resta quella vecchia (con il suo riepilogo) fino a due settimane
+    prima del primo weekend di quella nuova."""
+    if ANNO_FISSO:
+        return ANNO_FISSO
+    salvate = sorted(int(p.stem.split("-")[1]) for p in CACHE.glob("stagione-*.json"))
+    if not salvate:   # prima installazione: fino a marzo la stagione dell'anno nuovo non è cominciata
+        d = time.gmtime(adesso)
+        return d.tm_year if d.tm_mon >= 3 else d.tm_year - 1
+    prossima = leggi(FILE_PROSSIMA) or {}
+    if prossima.get("anno") == salvate[-1] + 1 and prossima.get("gp") and adesso >= prossima["gp"][0]["inizio"] - ANTICIPO:
+        return prossima["anno"]
+    return salvate[-1]
+
+
+imposta_anno(scegli_anno(time.time()))
 
 
 def gh_note(msg, livello="error"):
@@ -150,6 +178,44 @@ def mini_mappa(t, punti=90):
     return "M" + "L".join(f"{x * k + ox:.1f},{y * k + oy:.1f}" for x, y in pts) + "Z"
 
 
+def stagione_conclusa(st, wk, adesso):
+    """Vero quando tutte le gare in calendario hanno il risultato ufficiale."""
+    corse = {int(g["round"]) for g in st.get("risultati") or []}
+    return bool(wk) and all(w["round"] in corse for w in wk) and adesso > (ts(wk[-1]["orari"]["Gara"]) or 0)
+
+
+def in_pausa(st, conclusa, adesso):
+    """Vero quando non succede niente: stagione finita, o nuova non ancora cominciata, e nessuna sessione tra tre giorni
+    fa e tre giorni avanti. Allora GitHub aggiorna ogni 6 ore invece che ogni mezz'ora."""
+    vicina = any(ts(s["date_end"]) > adesso - 3 * 86400 and ts(s["date_start"]) < adesso + 3 * 86400
+                 for s in st.get("sessioni") or [] if not s.get("is_cancelled"))
+    return (conclusa or not st.get("risultati")) and not vicina
+
+
+def inverno(adesso):
+    """I primi appuntamenti della stagione che verrà, per la pausa invernale."""
+    p = leggi(FILE_PROSSIMA) or {}
+    if p.get("anno") != ANNO + 1 or not p.get("gp"):
+        return {"anno": ANNO + 1, "gp": []}
+    return {"anno": p["anno"], "gare": len(p["gp"]), "gp": [dict(g, nome=model.nome_gp(g["gp"]), mappa=mini_mappa(
+        leggi(CACHE / "tracciati" / f"{g['ck']}.json"))) for g in p["gp"]]}
+
+
+def archivia(foto, gare, misure, adesso):
+    """Congela una stagione finita in archivio/<anno>/: la pagina com'era (dati.json), l'analisi di ogni round
+    (gare/<round>.json) e il passo di fine anno da cui parte la stagione dopo (eredita.json). Si riscrive a ogni
+    calcolo finché la stagione è quella in corso, così entrano anche le correzioni dei giorni dopo."""
+    base = ARCHIVIO / str(ANNO)
+    scrivi(base / "eredita.json", model.eredita(misure, adesso))
+    for rd, a in gare.items():
+        scrivi(base / "gare" / f"{rd}.json", a)
+    scrivi(base / "dati.json", foto)
+
+
+def anni_archivio():
+    return sorted(int(p.parent.name) for p in ARCHIVIO.glob("*/dati.json"))
+
+
 def calendario(st, wk, sess):
     vinc = {int(g["round"]): g["Results"] for g in st.get("risultati") or []}
     qual = {int(g["round"]): g["QualifyingResults"] for g in st.get("qualifiche") or []}
@@ -182,10 +248,11 @@ def calcola(adesso=None, ritara=False):
     completa_sigle(st)
     sess = sessioni_della_stagione(st)
     storia = leggi(FILE_STORIA, {}) or {}
-    # le gare 2026 già corse entrano nella storia dei circuiti
-    storia = dict(storia, gare=list(storia.get("gare", [])) + gare_2026_per_storia(st, sess))
+    # le gare della stagione già corse entrano nella storia dei circuiti
+    storia = dict(storia, gare=[g for g in storia.get("gare", []) if g["anno"] < ANNO] + gare_per_storia(st, sess))
     wk = model.weekend(st)
-    misure = model.Misure(wk, sess)
+    misure = model.Misure(wk, sess, leggi(ARCHIVIO / str(ANNO - 1) / "eredita.json"))
+    conclusa = stagione_conclusa(st, wk, adesso)
     w = prossimo_weekend(wk, adesso)
     meteo = leggi(FILE_METEO)
     contesto = {"st": st, "wk": wk, "sess": sess, "storia": storia, "misure": misure,
@@ -194,10 +261,10 @@ def calcola(adesso=None, ritara=False):
     # taratura delle incertezze: quando c'è una gara nuova
     finiti = len(model.eventi_finiti(contesto))
     par_file = leggi(FILE_PARAMETRI) or {}
-    if ritara or par_file.get("eventi") != finiti:
+    if ritara or par_file.get("eventi") != finiti or par_file.get("anno", ANNO) != ANNO:
         log("Taratura del modello sulle gare già corse...")
         par, info = model.tara(contesto, partenza=par_file.get("par"))
-        par_file = {"par": par, "eventi": finiti, "info": info, "at": adesso}
+        par_file = {"par": par, "eventi": finiti, "info": info, "at": adesso, "anno": ANNO}
         scrivi(FILE_PARAMETRI, par_file)
         log(f"Taratura: {par}")
     par = par_file.get("par") or dict(model.PARAMETRI)
@@ -230,7 +297,7 @@ def calcola(adesso=None, ritara=False):
                 "piloti": sorted([dict(v, sigla=s) for s, v in p["prev"].items()], key=lambda x: -x["vince"] - x["podio"] / 10),
                 "griglia": p["griglia"], "usato": p["usato"], "pioggia": p["pioggia"],
                 "perche": model.perche(p["prev"], p["val"], circ, w, ev, p["usato"], p["griglia"], p["pioggia"], stat_sq),
-                "squadre": punti_squadre(p["prev"]),
+                "squadre": punti_squadre(p["prev"]), "ese": model.per_simulatore(p),
             }
         aperti = {(w["round"], "Race" if nome == "Gara" else "Sprint"): x for nome, x in pron.items()}
         sessioni_fatte = []
@@ -267,6 +334,13 @@ def calcola(adesso=None, ritara=False):
             log(f"Analisi del round {wx['round']} non riuscita: {type(e).__name__}: {e}")
             continue
         if a:
+            # i numeri con cui la pagina rifà la simulazione («E se…?»): quelli noti prima del via
+            for ev, chiave in (("Race", "gara"), ("Sprint", "sprint_gara")):
+                s = sess.get(wx["sessioni"].get(ev))
+                if chiave in a and s:
+                    p = model.ingredienti(contesto, wx, ev, s["inizio"])
+                    if p["griglia"] and len(p["pil"]) >= 10:
+                        a.setdefault("ese", {})["Gara" if ev == "Race" else "Sprint"] = model.per_simulatore(p, par)
             tutte.append(a)
     STATO["gare"] = {a["round"]: a for a in tutte}
     squadra_cid = {}
@@ -290,15 +364,21 @@ def calcola(adesso=None, ritara=False):
     for p in stat["piloti"]:
         if p.get("colore") and p.get("squadra"):
             colori[p["squadra"]] = "#" + p["colore"]
+    di_anno = [v for v in storico if sito.anno_voce(v) == ANNO]
     foto = {
+        "conclusa": conclusa, "pausa": in_pausa(st, conclusa, adesso), "inverno": inverno(adesso) if conclusa else None,
+        "riassunto": riassunto.stagione(st, wk, tutte, stat, titolo, di_anno, analisi.progressione(st, squadra_cid)) if conclusa else None,
+        "stagioni": sorted(set(anni_archivio()) | {ANNO}, reverse=True),
         "versione": VERSIONE, "generato": adesso, "anno": ANNO, "colori": colori,
         "prossimo": prossimo, "titolo": titolo, "calendario": calendario(st, wk, sess),
         "piloti": stat["piloti"], "squadre": stat["squadre"], "degrado_medio": stat["degrado_medio"],
         "pit_medio": stat["pit_medio"],
         "passo": {"squadre": {s: {k: model.r(v.get(k)) for k in ("q", "r", "adatt")} for s, v in val["squadre"].items()}},
         # i ricostruiti sono contati a parte: la taratura che li ha calcolati conosceva già quelle gare
-        "storico": {"voci": storico[-80:], "riepilogo": model.riepilogo_storico([v for v in storico if not v.get("ricostruita")]),
-                    "ricostruiti": model.riepilogo_storico([v for v in storico if v.get("ricostruita")])},
+        "storico": {"voci": di_anno, "riepilogo": model.riepilogo_storico([v for v in di_anno if not v.get("ricostruita")]),
+                    "ricostruiti": model.riepilogo_storico([v for v in di_anno if v.get("ricostruita")]),
+                    "sempre": model.riepilogo_storico([v for v in storico if not v.get("ricostruita")]),
+                    "dal": min((sito.anno_voce(v) for v in storico), default=ANNO)},
         "ultimo": riepiloghi[-1] if riepiloghi else None,
         "gare_analizzate": sorted(STATO["gare"]),
         "progressione": analisi.progressione(st, squadra_cid),
@@ -310,13 +390,44 @@ def calcola(adesso=None, ritara=False):
     STATO["foto"] = foto
     STATO["contesto"] = contesto
     STATO["par"] = par
+    problemi = controlla(foto)
+    if problemi:   # meglio la pagina di prima che una sbagliata
+        raise ValueError("dati incoerenti: " + "; ".join(problemi[:4]))
     scrivi(FILE_FOTO, foto)
+    if conclusa:
+        archivia(foto, STATO["gare"], misure, adesso)
     log(f"Calcolo fatto in {time.time() - t0:.1f} s")
     return foto
 
 
-def gare_2026_per_storia(st, sess):
-    """Le gare 2026 già corse nella stessa forma della storia dei circuiti."""
+def controlla(foto):
+    """Un controllo veloce prima di mostrare o pubblicare: restituisce l'elenco di quello che non torna."""
+    out = []
+
+    def cerca(x, dove):
+        if isinstance(x, float) and not math.isfinite(x):
+            out.append(f"numero non valido in {dove}")
+        elif isinstance(x, dict):
+            for k, v in x.items():
+                cerca(v, f"{dove}.{k}")
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                cerca(v, dove)
+    cerca(foto, "dati")
+    if not foto.get("calendario"):
+        out.append("calendario vuoto")
+    for nome, p in ((foto.get("prossimo") or {}).get("pronostici") or {}).items():
+        tot = sum(x["vince"] for x in p["piloti"])
+        if abs(tot - 1) > 0.02:
+            out.append(f"{nome}: le probabilità di vittoria sommano a {tot:.2f}")
+    t = (foto.get("titolo") or {}).get("piloti") or []
+    if t and abs(sum(x["titolo"] for x in t) - 1) > 0.02:
+        out.append("le probabilità di titolo non sommano a 1")
+    return out
+
+
+def gare_per_storia(st, sess):
+    """Le gare della stagione già corse nella stessa forma della storia dei circuiti."""
     out = []
     jr = {g["date"]: g["Results"] for g in st.get("risultati") or []}
     for s in sess.values():
@@ -361,8 +472,10 @@ def aggiorna_storico(contesto, par, adesso, aperti, w_aperto):
     (e segnate come «ricostruite»). La taratura usata però è quella di oggi, che conosce già quelle gare: per questo
     il riepilogo le tiene a parte."""
     storico = leggi(FILE_STORICO, []) or []
-    per = {(v["round"], v["evento"]): v for v in storico}
-    cambiato = False
+    # lo storico contiene tutte le stagioni: ogni voce si riconosce da anno, round ed evento
+    cambiato = any("anno" not in v for v in storico)
+    storico = [dict(v, anno=sito.anno_voce(v)) for v in storico]
+    per = {sito.chiave_voce(v): v for v in storico}
     for w in contesto["wk"]:
         for ev in ("Sprint", "Race"):
             sk = w["sessioni"].get(ev)
@@ -370,7 +483,8 @@ def aggiorna_storico(contesto, par, adesso, aperti, w_aperto):
                 continue
             s = contesto["sess"].get(sk)
             inizio = ts(w["orari"].get("Gara" if ev == "Race" else "Sprint"))
-            v = per.get((w["round"], ev))
+            k = (ANNO, w["round"], ev)
+            v = per.get(k)
             if s and s.get("risultato"):
                 ordine, fuori = model.risultato_ordinato(s)
                 if v and not v.get("ordine"):
@@ -379,16 +493,15 @@ def aggiorna_storico(contesto, par, adesso, aperti, w_aperto):
                 elif not v and w["round"] >= 3:
                     p = model.previsione_evento(contesto, w, ev, s["inizio"], par, n_sim=3000, seed=w["round"])
                     if p["prev"]:
-                        v = model.voce_storico(w, ev, p["prev"], ordine, fuori, ricostruita=True, at=s["inizio"],
-                                               griglia=p["griglia"])
-                        per[(w["round"], ev)] = v
+                        per[k] = dict(model.voce_storico(w, ev, p["prev"], ordine, fuori, ricostruita=True, at=s["inizio"],
+                                                         griglia=p["griglia"]), anno=ANNO)
                         cambiato = True
             elif inizio and adesso < inizio and (w["round"], ev) in aperti:
                 # pronostico ancora aperto: si tiene l'ultimo prima del via, lo stesso che mostra la pagina
                 x = aperti[(w["round"], ev)]
-                per[(w["round"], ev)] = model.voce_storico(w, ev, x["_prev"], at=adesso, griglia=x["griglia"])
+                per[k] = dict(model.voce_storico(w, ev, x["_prev"], at=adesso, griglia=x["griglia"]), anno=ANNO)
                 cambiato = True
-    storico = sorted(per.values(), key=lambda v: (v["round"], v["evento"] != "Sprint"))
+    storico = sorted(per.values(), key=sito.ordine_voce)
     if cambiato:
         scrivi(FILE_STORICO, storico)
     return storico
@@ -396,9 +509,48 @@ def aggiorna_storico(contesto, par, adesso, aperti, w_aperto):
 
 # ======================================================================= aggiornamento delle fonti
 
+async def cambia_stagione(f, adesso):
+    """Passa alla stagione nuova quando è ora, ma solo se il suo calendario c'è già. Vero se la stagione è cambiata."""
+    nuova = scegli_anno(adesso)
+    if nuova == ANNO:
+        return False
+    try:
+        st = await dati.stagione(f, nuova)
+    except (RuntimeError, NonDisponibile) as e:
+        log(f"Stagione {nuova} non ancora disponibile: {e}")
+        return False
+    imposta_anno(nuova)
+    scrivi(FILE_STAGIONE, st)
+    log(f"Comincia la stagione {nuova}")
+    return True
+
+
+async def storico_da_github(f):
+    """Sul Mac: aggiunge allo storico i pronostici fissati da GitHub mentre il Mac era spento, così app e sito contano
+    le stesse gare. Il repository è pubblico: non serve nessun accesso. Vero se è cambiato qualcosa."""
+    conf = conf_sito() or {}
+    repo = str(conf.get("remote") or "").replace("https://github.com/", "").replace(".git", "")
+    if CLOUD or not conf.get("cloud") or not repo:
+        return False
+    altro = await f.get("GitHub", f"https://raw.githubusercontent.com/{repo}/dati/storico.json", None, f.r_alt, tentativi=2)
+    mio = leggi(FILE_STORICO, []) or []
+    unito = sito.unisci_storici(mio, altro or [])
+    if len(unito) < len(mio) or unito == mio:
+        return False
+    scrivi(FILE_STORICO, unito)
+    log("Storico dei pronostici completato con quello di GitHub")
+    return True
+
+
 async def aggiorna_fonti(f, adesso, forza=False):
     """Un giro di aggiornamento: restituisce True se qualcosa è cambiato."""
-    cambiato = False
+    cambiato = await cambia_stagione(f, adesso)
+    if adesso - STATO.get("storico_github", 0) > 3600:
+        STATO["storico_github"] = adesso
+        try:
+            cambiato |= await storico_da_github(f)
+        except (RuntimeError, NonDisponibile) as e:
+            log(f"Storico di GitHub non letto: {e}")
     st = leggi(FILE_STAGIONE)
     wk = model.weekend(st) if st else []
     w = prossimo_weekend(wk, adesso) if wk else None
@@ -422,13 +574,24 @@ async def aggiorna_fonti(f, adesso, forza=False):
     except (RuntimeError, NonDisponibile) as e:
         STATO["errori"]["sessioni"] = str(e)
     storia = leggi(FILE_STORIA)
-    if not storia or any(str(a) not in storia.get("anni", []) for a in dati.ANNI_STORIA):
+    anni = dati.anni_storia(ANNO)
+    if not storia or any(str(a) not in storia.get("anni", []) for a in anni):
         try:
-            scrivi(FILE_STORIA, await dati.storia_circuiti(f, storia))
+            scrivi(FILE_STORIA, await dati.storia_circuiti(f, storia, anni))
             cambiato = True
         except (RuntimeError, NonDisponibile) as e:
             STATO["errori"]["storia"] = str(e)
     wk = model.weekend(st)
+    if stagione_conclusa(st, wk, adesso):   # d'inverno, una volta al giorno: il calendario della stagione che verrà
+        p = leggi(FILE_PROSSIMA) or {}
+        if p.get("anno") != ANNO + 1 or adesso - p.get("at", 0) > 86400:
+            try:
+                nuova = await dati.prossima_stagione(f, ANNO + 1)
+                if nuova["gp"]:
+                    scrivi(FILE_PROSSIMA, nuova)
+                    cambiato = True
+            except (RuntimeError, NonDisponibile) as e:
+                log(f"Calendario {ANNO + 1} non ancora disponibile: {e}")
     w = prossimo_weekend(wk, adesso)
     # i tracciati di tutti i circuiti: il prossimo per la mappa grande, gli altri per le miniature del calendario
     for wx in sorted(wk, key=lambda x: x is not w):
@@ -709,7 +872,7 @@ async def pubblica_sito_dal_mac():
 
     def lavoro():
         sito.collega(SITE_DIR, conf["remote"])
-        sito.prepara(SITE_DIR, foto, STATO.get("gare"))
+        sito.prepara(SITE_DIR, foto, STATO.get("gare"), ARCHIVIO)
         return sito.pubblica(SITE_DIR, conf.get("branches") or ["sito"])
     ok, out = await asyncio.get_running_loop().run_in_executor(None, lavoro)
     log("Sito aggiornato su GitHub" if ok else f"Sito non aggiornato: {out[-200:]}")
@@ -726,13 +889,13 @@ async def cloud_main():
         return 1
     errori = dict(STATO["errori"])
     foto["fonti"]["errori"] = errori
-    sito.prepara(SITE_DIR, foto, STATO.get("gare"))
+    sito.prepara(SITE_DIR, foto, STATO.get("gare"), ARCHIVIO)
     ok_s, out = sito.pubblica(SITE_DIR, ["sito"])
     log("Sito pubblicato" if ok_s else f"Sito non pubblicato: {out[-300:]}")
     if not ok_s:
         gh_note(f"Sito non pubblicato: {out[-300:]}")
     scrivi(FILE_ESECUZIONE, {"at": time.time(), "inizio": inizio, "errori": errori, "versione": VERSIONE,
-                             "prossimo": prossime_sessioni()})
+                             "prossimo": prossime_sessioni(), "pausa": foto["pausa"]})
     # la copia del giorno prima di salvare i dati, così il giorno segnato in extra.json arriva anche su GitHub
     if os.environ.get("GITHUB_ACTIONS") and FILE_STORICO.exists():
         oggi = time.strftime("%Y-%m-%d")
@@ -785,6 +948,25 @@ async def h_gara(req):
     if not a:
         raise web.HTTPNotFound()
     return web.json_response(a, dumps=lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":")))
+
+
+def file_archivio(req, *pezzi):
+    """Un file dell'archivio: anno e round sono numeri, quindi non si può uscire dalla cartella."""
+    try:
+        p = ARCHIVIO.joinpath(str(int(req.match_info["anno"])), *pezzi)
+    except ValueError:
+        raise web.HTTPNotFound()
+    if not p.exists():
+        raise web.HTTPNotFound()
+    return web.FileResponse(p, headers={"Cache-Control": "no-cache"})
+
+
+async def h_archivio(req):
+    return file_archivio(req, "dati.json")
+
+
+async def h_archivio_gara(req):
+    return file_archivio(req, "gare", f"{int(req.match_info['rd'])}.json")
 
 
 async def h_versione(_):
@@ -843,6 +1025,8 @@ async def main():
     app.router.add_get("/api/dati", h_dati)
     app.router.add_get("/api/live", h_live)
     app.router.add_get("/api/gara/{rd}", h_gara)
+    app.router.add_get(r"/archivio/{anno:\d+}/dati.json", h_archivio)
+    app.router.add_get(r"/archivio/{anno:\d+}/gare/{rd:\d+}.json", h_archivio_gara)
     app.router.add_get("/api/versione", h_versione)
     app.router.add_get("/favicon.png", h_favicon)
     app.router.add_get("/favicon.ico", h_favicon)

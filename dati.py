@@ -7,7 +7,9 @@ Tutto sta nella cartella dei dati (fuori dalla Scrivania, che è sincronizzata c
 - cache/circuiti.json: la storia di ogni circuito dal 2023 (safety car, bandiere rosse, soste, pioggia, quanto
   conta la griglia), da OpenF1 e Jolpica;
 - cache/tracciati/<circuito>.json: il disegno del tracciato e il tempo perso ai box (MultiViewer);
-- cache/meteo.json: le previsioni per il prossimo weekend (Open-Meteo).
+- cache/meteo.json: le previsioni per il prossimo weekend (Open-Meteo);
+- cache/prossima.json: i weekend della stagione che verrà, durante la pausa invernale (OpenF1);
+- archivio/<anno>/: le stagioni finite, congelate (vedi server.archivia).
 """
 import json
 import os
@@ -18,7 +20,7 @@ from fonti import NonDisponibile, iso, ts
 
 DATA = Path(os.environ.get("F1LIVE_DATA_DIR") or Path.home() / "Library" / "Application Support" / "F1 Live")
 CACHE = DATA / "cache"
-ANNI_STORIA = (2023, 2024, 2025)
+PRIMO_ANNO = 2023   # OpenF1 parte da qui
 GARA = ("Race", "Sprint")
 
 
@@ -41,6 +43,11 @@ def scrivi(path, obj):
     tmp.replace(path)
 
 
+def anni_storia(anno):
+    """Le stagioni passate che servono alla storia dei circuiti di una stagione."""
+    return tuple(range(PRIMO_ANNO, anno))
+
+
 def file_sessione(sk):
     return CACHE / "sessioni" / f"{sk}.json"
 
@@ -52,6 +59,8 @@ async def stagione(f, anno, vecchia=None):
     sessione, senza abbonamento) riunioni e sessioni restano quelle già salvate."""
     d = {"anno": anno, "at": time.time()}
     d["gare"] = await f.jolpica(f"{anno}/races", "RaceTable", "Races")
+    if not d["gare"]:   # succede d'inverno: la stagione nuova non è ancora pubblicata
+        raise NonDisponibile(f"il calendario {anno} non c'è ancora")
     d["risultati"] = await f.jolpica_righe(f"{anno}/results", "RaceTable", "Races", "Results")
     d["qualifiche"] = await f.jolpica_righe(f"{anno}/qualifying", "RaceTable", "Races", "QualifyingResults")
     d["sprint"] = await f.jolpica_righe(f"{anno}/sprint", "RaceTable", "Races", "SprintResults")
@@ -67,6 +76,25 @@ async def stagione(f, anno, vecchia=None):
             raise
         d["riunioni"], d["sessioni"] = vecchia.get("riunioni") or [], vecchia.get("sessioni") or []
     return d
+
+
+async def prossima_stagione(f, anno):
+    """I weekend della stagione che verrà, per il conto alla rovescia della pausa invernale. Vengono da OpenF1, che li
+    pubblica mesi prima; Jolpica arriva più tardi."""
+    riunioni = {m["meeting_key"]: m for m in await f.openf1("meetings", year=anno)}
+    per = {}
+    for s in await f.openf1("sessions", year=anno):
+        if not s.get("is_cancelled") and not s["session_name"].startswith("Day"):
+            per.setdefault(s["meeting_key"], []).append(s)
+    gp = []
+    for mk, ss in per.items():
+        gara = next((s for s in ss if s["session_name"] == "Race"), None)
+        if gara:
+            gp.append({"gp": (riunioni.get(mk) or {}).get("meeting_name") or gara["country_name"],
+                       "luogo": gara.get("location"), "paese": gara.get("country_name"), "ck": gara.get("circuit_key"),
+                       "circuito": gara.get("circuit_short_name"), "inizio": min(ts(s["date_start"]) for s in ss),
+                       "gara": ts(gara["date_start"]), "sprint": any(s["session_name"] == "Sprint" for s in ss)})
+    return {"anno": anno, "at": time.time(), "gp": sorted(gp, key=lambda g: g["gara"])}
 
 
 # ---------------------------------------------------------------- sessioni
@@ -204,12 +232,12 @@ def sessioni_salvate(chiavi):
 
 # ---------------------------------------------------------------- storia dei circuiti
 
-async def storia_circuiti(f, vecchia):
+async def storia_circuiti(f, vecchia, anni):
     """Per ogni gara e sprint dal 2023: safety car, virtual, bandiere rosse, soste dei piloti arrivati, mescole,
     pioggia, e da Jolpica griglia e arrivo (per capire quanto è difficile sorpassare)."""
     vecchia = vecchia or {}
     gare = {g["sk"]: g for g in vecchia.get("gare", [])}
-    for anno in ANNI_STORIA:
+    for anno in anni:
         if str(anno) in vecchia.get("anni", []):
             continue
         sess = [s for s in await f.openf1("sessions", year=anno) if s["session_name"] in GARA]

@@ -2,7 +2,7 @@
 # Riscarica le fonti (Jolpica, OpenF1, Open-Meteo), ricalcola statistiche e pronostici, ripubblica il sito nel
 # ramo "sito" e salva i dati nel ramo "dati".
 # Ritmo: ogni 30 minuti; nei weekend di gara, dall'inizio delle libere a un'ora dopo la fine di ogni sessione,
-# ogni 15 minuti (OpenF1 pubblica i dati di una sessione pochi minuti dopo la fine).
+# ogni 15 minuti (OpenF1 pubblica i dati di una sessione pochi minuti dopo la fine). Nella pausa invernale ogni 6 ore.
 # GitHub salta molte esecuzioni programmate: per questo parte ogni 15 minuti e decide da solo se serve.
 # Il file originale sta nella cartella dell'app sul Mac (cloud/aggiorna.yml): lo carica "python sito.py codice".
 name: Aggiorna F1 Live
@@ -60,7 +60,9 @@ jobs:
           # nelle ore delle sessioni (e fino a un'ora dopo) si aggiorna ogni 15 minuti, altrimenti ogni 30
           weekend = any(a - 1800 <= now <= b + 3600 for a, b in e.get("prossimo") or [])
           timed = os.environ["GITHUB_EVENT_NAME"] == "schedule" or bool(os.environ.get("AUTO"))
-          due = not timed or now - at >= 25 * 60 or (weekend and now - at >= 10 * 60)
+          # "pausa" lo scrive server.py: stagione finita o non ancora cominciata, e nessuna sessione vicina
+          ogni = (6 * 60 - 5 if e.get("pausa") and not e.get("errori") else 25) * 60
+          due = not timed or now - at >= ogni or (weekend and now - at >= 10 * 60)
           print(f"Ultimo aggiornamento {int((now - at) // 60)} minuti fa" + (", sessione in corso" if weekend else "")
                 + (": si aggiorna" if due else ": niente da fare"))
           sveglia = time.strftime("%H") == "03"   # una volta al giorno si riattiva la programmazione (job sveglia)

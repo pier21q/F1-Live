@@ -19,6 +19,7 @@ DURATA_GARA = 5500.0     # secondi di gara "verde": serve a trasformare i distac
 DURATA_SPRINT = 1850.0
 CARBURANTE = 0.055       # secondi al giro che la macchina guadagna perché si alleggerisce
 RECENZA = 0.82           # peso di una gara rispetto alla successiva
+PESO_EREDITA = 0.6       # peso del passo di fine stagione scorsa, rispetto a una gara (vedi valuta)
 RITIRO_BASE = 0.07       # 2026, regolamento nuovo: più ritiri del solito
 # Imprevisti che le gare 2026 già corse non bastano a tarare, usati solo per il titolo (sul resto della stagione contano):
 # penalità in griglia (cambi di power unit, soprattutto a fine stagione), squalifiche o gare saltate per infortunio,
@@ -255,8 +256,9 @@ def risultato_ordinato(sess):
 class Misure:
     """Tutte le misure delle sessioni finite, per weekend, calcolate una volta sola."""
 
-    def __init__(self, wk, sess):
+    def __init__(self, wk, sess, eredita=None):
         self.wk = {w["round"]: w for w in wk}
+        self.eredita = eredita or {}   # il passo di fine stagione scorsa (vedi eredita)
         self.q, self.sq, self.r, self.sp = {}, {}, {}, {}
         self.fp1, self.fpl = defaultdict(dict), defaultdict(dict)   # round -> {nome delle libere: misura}
         self.deg = {}
@@ -289,6 +291,12 @@ class Misure:
         return f is not None and f < prima_di
 
 
+def eredita(misure, adesso):
+    """Il passo di fine stagione dei titolari, da cui parte la stagione dopo: {sigla: {q, r, squadra}}."""
+    v = valuta(misure, adesso)["piloti"]
+    return {s: {"q": r(p.get("q")), "r": r(p.get("r")), "squadra": p["squadra"]} for s, p in v.items() if p.get("titolare")}
+
+
 def valuta(misure, prima_di, cittadino=None, solo_round_prima=None):
     """Passo in qualifica (q) e in gara (r) di squadre e piloti con i dati finiti prima di `prima_di`.
     Restituisce {"squadre": {sq: {q, r, n}}, "piloti": {sigla: {q, r, squadra, ...}}}."""
@@ -307,6 +315,12 @@ def valuta(misure, prima_di, cittadino=None, solo_round_prima=None):
                 sq = misure.squadra.get((rd, sig))
                 if sq:
                     campioni[chi].append((rd, base * peso, sig, sq, d, nome))
+    # a inizio stagione si parte dal passo di fine stagione scorsa, che conta come una gara vecchia: dopo poche gare
+    # non pesa quasi più. Il round 0 non esiste: serve solo a distinguerlo
+    for sig, p in misure.eredita.items():
+        for chi in ("q", "r"):
+            if p.get(chi) is not None:
+                campioni[chi].append((0, PESO_EREDITA * RECENZA ** len(fatti), sig, p["squadra"], p[chi], "Eredità"))
     out_sq, out_pil = defaultdict(dict), defaultdict(dict)
     for chi, xs in campioni.items():
         per_sq = defaultdict(list)
@@ -344,7 +358,7 @@ def valuta(misure, prima_di, cittadino=None, solo_round_prima=None):
         per = defaultdict(lambda: {True: [], False: []})
         for chi in ("q", "r"):
             for rd, w, sig, sq, d, nome in campioni[chi]:
-                if out_sq[sq].get(chi) is not None:
+                if rd and out_sq[sq].get(chi) is not None:
                     per[sq][misure.wk[rd]["cittadino"]].append(d - out_sq[sq][chi])
         for sq, v in per.items():
             xs = v[cittadino]
@@ -746,12 +760,36 @@ def solo_chi_corre(pil, w, sess, prima_di):
     return {s: p for s, p in pil.items() if p.get("titolare", True)}
 
 
-def previsione_evento(contesto, w, evento, prima_di, par, n_sim=6000, seed=1):
-    """Pronostico di una sprint o di una gara con i dati disponibili prima di `prima_di`."""
+def esordienti(pil, val, w, sess, prima_di):
+    """Chi è iscritto a questo weekend ma non ha ancora misure (debuttanti, sostituti): parte dal passo della sua
+    squadra. Chi a inizio stagione ha cambiato squadra porta con sé solo il suo scarto dal compagno."""
+    out = dict(pil)
+    nuove = {}
+    for nome, sk in w["sessioni"].items():
+        if nome != "Practice 1" and sk in sess and sess[sk]["inizio"] < prima_di:
+            nuove.update({s: q for s, q in squadre(sess[sk]).items() if s and q})
+    if not nuove:
+        return out
+    sqs = val["squadre"]
+    peggio = {chi: max([v[chi] for v in sqs.values() if v.get(chi) is not None] or [0]) for chi in ("q", "r")}
+    for s, sq in nuove.items():
+        p = out.get(s)
+        if p and (p.get("squadra") == sq or val["gare"]):
+            continue
+        t = sqs.get(sq) or {}
+        out[s] = {"squadra": sq, "titolare": True, "adatt": 0}
+        for chi in ("q", "r"):
+            base = t[chi] if t.get(chi) is not None else peggio[chi]
+            out[s][chi] = base + ((p or {}).get(chi + "_res") or 0)
+    return out
+
+
+def ingredienti(contesto, w, evento, prima_di):
+    """Tutto quello che serve alla simulazione di una sprint o di una gara, con i dati disponibili prima di `prima_di`."""
     misure, sess, storia, st = contesto["misure"], contesto["sess"], contesto["storia"], contesto["st"]
     rd = w["round"]
     val = valuta(misure, prima_di, w["cittadino"], solo_round_prima=rd)
-    pil = val["piloti"]
+    pil = esordienti(val["piloti"], val, w, sess, prima_di)
     usato = []
     if any(misure.finita(rd, n, prima_di) for n in w["sessioni"]):
         pil, usato = aggiorna_con_weekend({"piloti": pil}, misure, rd, prima_di)
@@ -761,10 +799,26 @@ def previsione_evento(contesto, w, evento, prima_di, par, n_sim=6000, seed=1):
     circ = storia_circuito(storia, w["ck"], w["cittadino"])
     ritiro, base = prob_ritiro(st.get("risultati") or [], misure, rd)
     pp = contesto.get("pioggia", {}).get((rd, evento), 0.0)
-    ris = simula(pil, evento, circ, par, n_sim=n_sim, griglia=griglia, ritiro=ritiro, ritiro_base=base,
-                 p_pioggia=pp, seed=seed)
-    return {"prev": ris, "griglia": griglia, "usato": usato, "circ": circ, "val": val, "pioggia": pp,
+    return {"evento": evento, "pil": pil, "griglia": griglia, "usato": usato, "circ": circ, "val": val, "pioggia": pp,
             "ritiro": ritiro, "ritiro_base": base}
+
+
+def previsione_evento(contesto, w, evento, prima_di, par, n_sim=6000, seed=1):
+    """Pronostico di una sprint o di una gara con i dati disponibili prima di `prima_di`."""
+    p = ingredienti(contesto, w, evento, prima_di)
+    p["par"] = par
+    p["prev"] = simula(p["pil"], evento, p["circ"], par, n_sim=n_sim, griglia=p["griglia"], ritiro=p["ritiro"],
+                       ritiro_base=p["ritiro_base"], p_pioggia=p["pioggia"], seed=seed)
+    return p
+
+
+def per_simulatore(p, par=None):
+    """I numeri di ingredienti ridotti a quello che serve alla pagina per rifare la simulazione («E se…?»)."""
+    return {"evento": p["evento"], "par": par or p["par"], "griglia": p["griglia"], "pioggia": r(p["pioggia"]),
+            "circ": {k: r(p["circ"][k]) for k in ("rho", "rho_media", "p_sc")}, "ritiro_base": r(p["ritiro_base"], 4),
+            "pil": {s: {"q": r(v.get("q"), 4), "r": r(v.get("r"), 4), "squadra": v.get("squadra"),
+                        "ritiro": r(p["ritiro"].get(v.get("squadra"), p["ritiro_base"]), 4)}
+                    for s, v in p["pil"].items() if v.get("q") is not None or v.get("r") is not None}}
 
 
 def eventi_finiti(contesto, prima_di=None):
@@ -787,8 +841,8 @@ def tara(contesto, n_sim=1200, partenza=None):
     griglia vera). Ricerca a passi: parte dai valori dell'ultima taratura e prova a ingrandirli e rimpicciolirli
     uno alla volta, finché non migliora più."""
     eventi = eventi_finiti(contesto)
-    if len(eventi) < 5:
-        return dict(PARAMETRI), None
+    if len(eventi) < 5:   # inizio stagione: valgono le incertezze della stagione scorsa
+        return dict(PARAMETRI, **(partenza or {})), None
 
     def voto(par):
         tot = 0.0
@@ -860,6 +914,10 @@ def riepilogo_storico(storico):
     fasce = [(0, .1), (.1, .3), (.3, .5), (.5, .7), (.7, .9), (.9, 1.01)]
     conta = {f: [0, 0, 0.0] for f in fasce}
     fav_vince, fav_podio, brier, n_brier = 0, 0, 0.0, 0
+    # il confronto onesto: quante volte ha vinto chi era davanti in griglia, che non richiede nessun modello
+    con_griglia = [v for v in finite if v.get("griglia")]
+    pole_vince = sum(1 for v in con_griglia if v["ordine"][0] == v["griglia"][0] and v["griglia"][0] not in v["fuori"])
+    pole_podio = sum(1 for v in con_griglia if v["griglia"][0] in v["ordine"][:3] and v["griglia"][0] not in v["fuori"])
     for v in finite:
         prev = v["prev"]
         fav = max(prev, key=lambda s: prev[s][0])
@@ -877,6 +935,8 @@ def riepilogo_storico(storico):
             brier += (p[0] - (1 if s == v["ordine"][0] else 0)) ** 2
             n_brier += 1
     return {"eventi": len(finite), "favorito_vince": fav_vince, "favorito_podio": fav_podio,
+            "con_griglia": len(con_griglia), "pole_vince": pole_vince, "pole_podio": pole_podio,
+            "vittorie_attese": r(sum(max(p[0] for p in v["prev"].values()) for v in finite), 1),
             "fasce": [{"da": f[0], "a": min(f[1], 1), "casi": c[0], "successi": c[1],
                        "attesa": c[2] / c[0] if c[0] else None} for f, c in conta.items()],
             "brier_vittoria": brier / n_brier if n_brier else None}

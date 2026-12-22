@@ -12,19 +12,22 @@ GitHub Pages fa solo da vetrina: i dati li scarica e li calcola l'app (server.py
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 ICONA = ROOT / "icona.png"
-CODICE = ["server.py", "model.py", "analisi.py", "dati.py", "fonti.py", "sito.py", "pagina.html", "icona.png",
+CODICE = ["server.py", "model.py", "analisi.py", "riassunto.py", "dati.py", "fonti.py", "sito.py", "pagina.html", "icona.png",
           "favicon.png", "requirements.txt"]
 CLOUD_FILES = {"cloud/aggiorna.yml": ".github/workflows/aggiorna.yml", "cloud/README.md": "README.md"}
 DATI = ["storico.json", "extra.json", "cache/stagione-*.json", "cache/circuiti.json", "cache/meteo.json",
-        "cache/parametri.json", "cache/tracciati/*.json", "cache/sessioni/*.json"]
+        "cache/parametri.json", "cache/prossima.json", "cache/tracciati/*.json", "cache/sessioni/*.json",
+        "archivio/*/*.json", "archivio/*/gare/*.json"]
 DATI_IGNORA = "*.tmp\nfotografia.json\nsito/\nvenv/\nsito.json\n"
 NOME_GIT = "F1 Live"
 EMAIL_GIT = "f1-live@users.noreply.github.com"
@@ -43,10 +46,14 @@ def riduci(src, dst, size):
         shutil.copyfile(src, dst)
 
 
-def prepara(site, foto, gare=None):
-    """Scrive nella cartella del sito la pagina, i dati, l'analisi di ogni round (gare/<round>.json), le icone e il
-    manifest (per la schermata Home)."""
+def prepara(site, foto, gare=None, archivio=None):
+    """Scrive nella cartella del sito la pagina, i dati, l'analisi di ogni round (gare/<round>.json), le stagioni
+    passate (archivio/<anno>/), le icone e il manifest (per la schermata Home)."""
     site.mkdir(parents=True, exist_ok=True)
+    # si riparte da zero: a stagione nuova le analisi dei round di quella vecchia non devono restare
+    shutil.rmtree(site / "gare", ignore_errors=True)
+    if archivio and Path(archivio).is_dir():
+        shutil.copytree(archivio, site / "archivio", dirs_exist_ok=True)
     if gare:
         (site / "gare").mkdir(exist_ok=True)
         for rd, a in gare.items():
@@ -128,6 +135,21 @@ def copia_storico(repo, src, msg, ramo="storico", nome="storico.json"):
     return r.returncode == 0, "Copia dello storico salvata" if r.returncode == 0 else (r.stdout + r.stderr).strip()
 
 
+def prove():
+    """Le prove automatiche di tests/, un processo per gruppo e tutti insieme: se una non passa il codice non si
+    pubblica. Restituisce (tutto bene, testo)."""
+    gruppi = re.findall(r"^class (\w+)\(unittest", (ROOT / "tests" / "test_f1.py").read_text(), re.M)
+    via = {g: subprocess.Popen([sys.executable, "-m", "unittest", f"tests.test_f1.{g}"], cwd=ROOT, text=True,
+                               stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) for g in gruppi}
+    esiti = {g: (p.communicate()[1], p.returncode) for g, p in via.items()}
+    falliti = [f"--- {g}\n{testo[-2500:]}" for g, (testo, codice) in esiti.items() if codice]
+    # una prova saltata (dati o node mancanti) non è una prova passata: va detta
+    saltate = [g for g, (testo, _) in esiti.items() if "skipped=" in testo]
+    if falliti or not gruppi:
+        return False, "\n".join(falliti) or "nessuna prova trovata"
+    return True, f"Prove passate: {', '.join(gruppi)}" + (f" (con prove saltate in {', '.join(saltate)})" if saltate else "")
+
+
 def pubblica_codice(remote):
     """Copia il codice dell'app nel ramo main del repository, da dove lo prende GitHub Actions."""
     with tempfile.TemporaryDirectory() as tmp:
@@ -156,13 +178,27 @@ def pubblica_codice(remote):
         return code == 0, "Codice caricato su GitHub" if code == 0 else out
 
 
+def anno_voce(v):
+    """La stagione di un pronostico. Le voci salvate prima del 22/12/2026 non hanno il campo «anno»: si ricava dalla
+    data del pronostico."""
+    return v.get("anno") or time.gmtime(v["at"]).tm_year
+
+
+def chiave_voce(v):
+    return anno_voce(v), v["round"], v["evento"]
+
+
+def ordine_voce(v):
+    return anno_voce(v), v["round"], v["evento"] != "Sprint"
+
+
 def unisci_storici(*storici):
     """Un solo storico da più copie: per ogni sprint e gara vince il pronostico fissato davvero al via (non ricostruito),
     poi il più vicino al via; l'arrivo, se manca, si prende da un'altra copia."""
     per = {}
     for storico in storici:
         for v in storico or []:
-            k = (v["round"], v["evento"])
+            k = chiave_voce(v)
             x = per.get(k)
             if x is None or (not v.get("ricostruita"), v.get("at") or 0) > (not x.get("ricostruita"), x.get("at") or 0):
                 v = dict(v)
@@ -171,7 +207,7 @@ def unisci_storici(*storici):
                 per[k] = v
             elif v.get("ordine") and not x.get("ordine"):
                 x["ordine"], x["fuori"] = v["ordine"], v.get("fuori") or []
-    return sorted(per.values(), key=lambda v: (v["round"], v["evento"] != "Sprint"))
+    return sorted(per.values(), key=ordine_voce)
 
 
 def pubblica_dati(data_dir, remote):
@@ -210,7 +246,11 @@ if __name__ == "__main__":
     data_dir = Path(os.environ.get("F1LIVE_DATA_DIR") or Path.home() / "Library" / "Application Support" / "F1 Live")
     remote = json.loads((data_dir / "sito.json").read_text())["remote"]
     if sys.argv[1:] == ["codice"]:
-        ok, msg = pubblica_codice(remote)
+        ok, msg = prove()
+        msg = msg if ok else f"Codice NON pubblicato, le prove non passano:\n{msg}"
+        if ok:
+            print(msg)
+            ok, msg = pubblica_codice(remote)
     elif sys.argv[1:] == ["dati"]:
         ok, msg = pubblica_dati(data_dir, remote)
     else:

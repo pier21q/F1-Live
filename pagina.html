@@ -284,6 +284,51 @@ svg.track .alone{fill:var(--red);opacity:.28}
 .hist .body{padding:0 0 14px}
 .hist .body tbody tr:nth-child(odd) td{background:var(--surface)}
 
+/* ---- riepilogo della stagione */
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.anni select{font:inherit;font-weight:700;color:#F3F3F6;background:#24252E;border:0;padding:3px 8px;margin-top:4px;cursor:pointer}
+.chiave{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr))}
+.chiave a{display:grid;gap:8px;align-content:start;padding:16px;background:var(--surface);text-decoration:none;clip-path:polygon(0 0,calc(100% - var(--cut)) 0,100% var(--cut),100% 100%,0 100%);border-top:4px solid var(--c)}
+.chiave a:hover{background:color-mix(in srgb,var(--ink) 4%,var(--surface))}
+.chiave .gn{font-family:var(--display);font-stretch:118%;font-style:italic;font-weight:800;font-size:22px;line-height:1.05;text-transform:uppercase}
+.chiave p{margin:0;color:var(--ink2);font-size:14.5px}
+.testa{display:flex;height:26px;gap:2px}
+.testa span{background:var(--c);transform:skewX(-14deg);display:grid;place-items:center;min-width:0;overflow:hidden;color:#fff;font-weight:700;font-size:13px;text-shadow:0 1px 2px rgba(0,0,0,.6)}
+.duel2{display:grid;gap:0}
+.duel2 > div{display:grid;grid-template-columns:minmax(0,1.3fr) repeat(3,minmax(0,1fr));gap:4px 12px;align-items:center;padding:9px 10px;margin-inline:-10px}
+.duel2 > div:nth-child(odd):not(.th){background:var(--sunk)}
+.duel2 .n{font-weight:600;font-variant-numeric:tabular-nums;text-align:center;font-size:15px}
+.duel2 .n b{font-weight:700}.duel2 .n span{color:var(--muted)}
+.duel2 .th{font-size:13px;color:var(--muted)}
+.duel2 .th span:not(:first-child){text-align:center}
+/* ---- e se */
+.ese{display:grid;gap:14px;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);grid-template-areas:"com ris" "gri ris";grid-template-rows:auto 1fr;align-items:start}
+.ese .com{grid-area:com}.ese .gri{grid-area:gri}.ese .ris{grid-area:ris}
+/* sul telefono il risultato sta tra i comandi e la griglia, che è lunga */
+@media (max-width:760px){.ese{grid-template-columns:minmax(0,1fr);grid-template-areas:"com" "ris" "gri";grid-template-rows:none}}
+.campo{display:grid;gap:6px;margin-bottom:16px}
+.campo > label,.campo > .t{font-weight:700;font-size:14.5px;display:flex;justify-content:space-between;gap:10px}
+.campo select{font:inherit;font-weight:600;padding:9px 10px;border:0;background:var(--sunk);color:var(--ink);width:100%}
+.campo input[type=range]{width:100%;accent-color:var(--red);height:28px;margin:0}
+.campo .seg{margin:0}.campo .seg button{background:var(--sunk)}
+.campo .seg button[aria-pressed="true"]{background:var(--ink)}
+.grd{display:grid;gap:2px}
+.grd > div{display:grid;grid-template-columns:34px minmax(0,1fr) repeat(3,38px);gap:4px;align-items:center;padding:2px 0 2px 6px}
+.grd > div:nth-child(odd){background:var(--sunk)}
+.grd .via{opacity:.4}
+.grd button{font:inherit;font-weight:700;font-size:15px;height:36px;border:0;background:transparent;color:var(--ink2);cursor:pointer}
+.grd button:hover:not(:disabled){background:color-mix(in srgb,var(--red) 14%,transparent);color:var(--ink)}
+.grd button:disabled{opacity:.25;cursor:default}
+.azz{font:inherit;font-weight:700;font-size:14.5px;border:0;background:var(--red);color:#fff;padding:9px 18px;cursor:pointer;clip-path:polygon(7px 0,100% 0,calc(100% - 7px) 100%,0 100%)}
+.azz:disabled{background:var(--line);color:var(--muted);cursor:default}
+.esr{display:grid;gap:9px}
+.esr > div{display:grid;grid-template-columns:62px 1fr 52px 62px;gap:10px;align-items:center;font-variant-numeric:tabular-nums}
+.esr .tr{position:relative;height:16px;background:var(--sunk)}
+.esr .tr i{position:absolute;left:0;top:0;bottom:0;background:var(--c)}
+.esr .tr u{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--ink)}
+.esr .v{text-align:right;font-weight:700}
+.esr .d{text-align:right;font-weight:600;font-size:13.5px}
+
 footer{margin-top:56px;font-size:13px;color:var(--muted)}
 footer::before{content:"";display:block;height:10px;margin-bottom:16px;background:conic-gradient(var(--ink) 25%,transparent 0 50%,var(--ink) 0 75%,transparent 0) 0 0/10px 10px;opacity:.85}
 
@@ -441,13 +486,30 @@ const pos = (n, cls = "") => `<span class="p ${n === 1 ? "p1" : ""} ${cls}">${n 
 
 // ------------------------------------------------------------------ dati
 const LOCALE = ["127.0.0.1", "localhost"].includes(location.hostname);   // la pagina del Mac, non il sito
+// stagione passata aperta dal menu in alto: i suoi dati stanno in archivio/<anno>/ e non cambiano più
+let ANNO_VISTO = null, STAGIONI = [];
+function usa(d) {
+  if (!ANNO_VISTO) STAGIONI = d.stagioni || [];
+  D = d; PIL = Object.fromEntries((D.piloti || []).map(p => [p.sigla, p]));
+  return true;
+}
+async function apriStagione(anno) {
+  ANNO_VISTO = anno === STAGIONI[0] ? null : anno;
+  for (const k of Object.keys(GARE)) delete GARE[k];
+  sub = {};
+  if (await carica()) { location.hash === "#weekend" || !location.hash ? render() : location.hash = "#weekend"; scrollTo(0, 0); }
+}
 async function carica() {
+  if (ANNO_VISTO) {
+    try { const r = await fetch(`archivio/${ANNO_VISTO}/dati.json`); if (r.ok) return usa(await r.json()); } catch (e) {}
+    ANNO_VISTO = null;
+  }
   if (LOCALE) try {
     const r = await fetch("/api/dati", {cache: "no-store"});
     if (r.status === 503) { const j = await r.json(); $("#main").innerHTML = `<div class="empty">${esc(j.attesa)}</div>`; MAC = true; return false; }
-    if (r.ok && (r.headers.get("content-type") || "").includes("json")) { D = await r.json(); MAC = true; PIL = Object.fromEntries((D.piloti || []).map(p => [p.sigla, p])); return true; }
+    if (r.ok && (r.headers.get("content-type") || "").includes("json")) { MAC = true; return usa(await r.json()); }
   } catch (e) {}
-  try { const r = await fetch("dati.json", {cache: "no-store"}); if (r.ok) { D = await r.json(); PIL = Object.fromEntries((D.piloti || []).map(p => [p.sigla, p])); return true; } } catch (e) {}
+  try { const r = await fetch("dati.json", {cache: "no-store"}); if (r.ok) return usa(await r.json()); } catch (e) {}
   $("#main").innerHTML = `<div class="empty">Dati non disponibili.</div>`;
   return false;
 }
@@ -457,25 +519,29 @@ async function caricaLive() {
 }
 
 // ------------------------------------------------------------------ navigazione
-const VIEWS = [["weekend", "Weekend"], ["pronostico", "Pronostico"], ["live", "Live"], ["mondiale", "Mondiale"], ["piloti", "Piloti"], ["squadre", "Squadre"], ["calendario", "Calendario"], ["record", "Record"], ["storico", "Storico"]];
+const VIEWS = [["weekend", "Weekend"], ["pronostico", "Pronostico"], ["live", "Live"], ["mondiale", "Mondiale"], ["piloti", "Piloti"], ["squadre", "Squadre"], ["calendario", "Calendario"], ["record", "Record"], ["storico", "Storico"], ["ese", "E se…?"]];
 function nav() {
   const cur = view.split("-")[0];
   const attivo = k => cur === k || (k === "piloti" && cur === "p") || (k === "calendario" && cur === "r");
-  $("#nav").innerHTML = VIEWS.map(([k, n]) => `<a href="#${k}" ${attivo(k) ? 'aria-current="page"' : ""}>${n}${k === "live" && LIVE ? '<span class="dot" aria-label="in corso"></span>' : ""}</a>`).join("");
+  // a stagione finita non ci sono weekend, pronostici né sessioni dal vivo
+  const viste = VIEWS.filter(([k]) => !(D.conclusa && (k === "pronostico" || k === "live"))).map(([k, n]) => [k, k === "weekend" && D.conclusa ? "Stagione" : n]);
+  $("#nav").innerHTML = viste.map(([k, n]) => `<a href="#${k}" ${attivo(k) ? 'aria-current="page"' : ""}>${n}${k === "live" && LIVE ? '<span class="dot" aria-label="in corso"></span>' : ""}</a>`).join("");
   $("#ldot").className = LIVE ? "on" : "";
 }
 function stamp() {
+  const sel = STAGIONI.length > 1 ? `<label class="anni"><span class="sr">Stagione</span><select id="anni">${STAGIONI.map(a => `<option ${a === D.anno ? "selected" : ""}>${a}</option>`).join("")}</select></label>` : "";
+  if (ANNO_VISTO) { $("#stamp").innerHTML = `Archivio<br>${sel}`; return; }
   const err = Object.keys((D.fonti || {}).errori || {});
-  const vecchio = Date.now() / 1000 - D.generato > 3 * 3600;
+  const vecchio = Date.now() / 1000 - D.generato > (D.pausa ? 12 : 3) * 3600;   // d'inverno il sito si aggiorna ogni 6 ore
   const pausa = (D.fonti || {}).openf1_in_pausa;
-  $("#stamp").innerHTML = `Aggiornato<br><span class="mono">${quando(D.generato)}</span>` + (err.length ? `<br><span class="warn">Non risponde: ${esc(err.join(", "))}</span>` : pausa ? `<br>OpenF1 riapre a fine sessione` : vecchio ? `<br><span class="warn">Dati vecchi di oltre 3 ore</span>` : "");
+  $("#stamp").innerHTML = `Aggiornato<br><span class="mono">${quando(D.generato)}</span>` + (err.length ? `<br><span class="warn">Non risponde: ${esc(err.join(", "))}</span>` : pausa ? `<br>OpenF1 riapre a fine sessione` : vecchio ? `<br><span class="warn">Dati vecchi di oltre ${D.pausa ? 12 : 3} ore</span>` : "") + (sel ? "<br>" + sel : "");
 }
 function render() {
   if (!D) return;
   view = location.hash.slice(1) || "weekend";
   nav(); stamp();
   const v = view.split("-")[0], arg = view.split("-").slice(1).join("-");
-  const f = {weekend: vWeekend, live: vLive, pronostico: vPronostico, mondiale: vMondiale, piloti: vPiloti, p: () => vPilota(arg), squadre: vSquadre, calendario: vCalendario, r: () => vRound(+arg), record: vRecord, storico: vStorico}[v] || vWeekend;
+  const f = {weekend: D.conclusa && D.riassunto ? vStagione : vWeekend, live: vLive, pronostico: vPronostico, mondiale: vMondiale, piloti: vPiloti, p: () => vPilota(arg), squadre: vSquadre, calendario: vCalendario, r: () => vRound(+arg), record: vRecord, storico: vStorico, ese: vEse}[v] || vWeekend;
   $("#main").innerHTML = f() + footer();
   bind();
   tick();
@@ -499,6 +565,10 @@ window.addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 
 // ------------------------------------------------------------------ conto alla rovescia
 function prossimaSessione() {
+  if (D.conclusa) {
+    const g = !ANNO_VISTO && ((D.inverno || {}).gp || []).find(x => x.inizio > Date.now() / 1000);
+    return g ? [`Prime libere del ${D.inverno.anno}: ${g.nome}`, g.inizio] : null;
+  }
   const P = D.prossimo; if (!P) return null;
   const now = Date.now() / 1000;
   return Object.entries(P.orari).map(([n, s]) => [n, iso2t(s)]).filter(([, t]) => t > now).sort((a, b) => a[1] - b[1])[0] || null;
@@ -793,7 +863,7 @@ function vCalendario() {
   const barra = `<div class="stagione" role="img" aria-label="${fatte} gare corse su ${C.length}">${C.map(r => {
     const sq = r.vincitore ? (PIL[r.vincitore] || {}).squadra : null, next = prox && prox.round === r.round;
     return `<a href="${r.vincitore ? "#r-" + r.round : next ? "#weekend" : "#calendario"}" class="${next ? "next" : r.vincitore ? "done" : ""}" style="${sq ? `--c:${col(sq)}` : ""}" title="${r.round}. ${esc(r.nome)}${r.vincitore ? " · vince " + esc(nomeP(r.vincitore)) : ""}"></a>`;
-  }).join("")}</div><div class="stleg">${Object.entries(vincite).sort((a, b) => b[1] - a[1]).map(([sq, n]) => `<span style="--c:${col(sq)}"><i></i>${esc(sq)} <b>${n}</b></span>`).join("")}<span class="muted">${C.length - fatte} da correre</span></div>`;
+  }).join("")}</div><div class="stleg">${Object.entries(vincite).sort((a, b) => b[1] - a[1]).map(([sq, n]) => `<span style="--c:${col(sq)}"><i></i>${esc(sq)} <b>${n}</b></span>`).join("")}${C.length - fatte ? `<span class="muted">${C.length - fatte} da correre</span>` : ""}</div>`;
   const giorni = t => Math.ceil((t - now) / 86400);
   const mesi = {};
   C.forEach(r => { const m = fmt(iso2t(r.orari.Gara), {month: "long"}); (mesi[m] = mesi[m] || []).push(r); });
@@ -826,6 +896,12 @@ function vStorico() {
   const voci = (S.voci || []).filter(v => v.ordine).reverse();
   const aperti = (S.voci || []).filter(v => !v.ordine);
   let h = `<section class="hero uno"><div><div class="eyebrow"><span class="lab">Storico dei pronostici</span></div><h1 style="font-size:clamp(34px,6.6vw,64px)">${R.favorito_vince || 0} su ${R.eventi || 0}</h1><div class="sub">Sprint e gare vinte dal favorito, contando solo i pronostici fissati davvero al via (${pct(R.eventi ? R.favorito_vince / R.eventi : null)}). Il favorito è finito sul podio ${R.favorito_podio || 0} volte (${pct(R.eventi ? R.favorito_podio / R.eventi : null)}).${RR.eventi ? ` A parte le ${RR.eventi} corse ricostruite, dove il favorito ha vinto ${RR.favorito_vince} volte: un risultato più ottimista del vero, perché il modello che le ha calcolate conosceva già quelle gare.` : ""}</div></div></section>`;
+  if (R.con_griglia) {
+    const riga = (nome, v, n, c) => `<div class="bar" style="--c:${c}"><span>${nome}</span><span class="tr"><i style="width:${v / n * 100}%"></i></span><span class="v">${v}/${n}</span></div>`;
+    const dv = R.favorito_vince - R.pole_vince;
+    h += `<h2>Meglio della pole? <small>vittorie del favorito contro vittorie di chi partiva davanti, solo pronostici fissati al via</small></h2><section class="panel"><div class="bars">${riga("Favorito dell'app", R.favorito_vince, R.eventi, "var(--red)")}${riga("Chi parte davanti", R.pole_vince, R.con_griglia, "var(--ink)")}</div>
+      <p class="note">${dv > 0 ? `L'app ha indovinato ${dv} ${dv === 1 ? "vittoria" : "vittorie"} in più che puntando sempre su chi parte davanti.` : dv < 0 ? `Puntando sempre su chi parte davanti si sarebbero indovinate ${-dv} ${dv === -1 ? "vittoria" : "vittorie"} in più.` : "Finora l'app indovina quanto chi punta sempre su chi parte davanti."} ${R.eventi < 30 ? "Sono poche corse: la differenza può essere solo fortuna." : ""}${RR.con_griglia ? ` Nelle corse ricostruite: favorito ${RR.favorito_vince} su ${RR.eventi}, chi partiva davanti ${RR.pole_vince} su ${RR.con_griglia}.` : ""}</p></section>`;
+  }
   const fasce = (R.fasce || []).filter(f => f.casi);
   h += `<h2>Quanto fidarsi <small>probabilità di podio data contro quante volte il podio è arrivato davvero, solo pronostici fissati al via</small></h2><section class="panel"><div class="cal2"><span class="lab">Fascia</span><span class="lab"><span style="display:inline-block;width:10px;height:7px;background:var(--muted);opacity:.55"></span> prevista &nbsp; <span style="display:inline-block;width:10px;height:7px;background:var(--ink)"></span> successa</span><span class="lab" style="text-align:right">Casi</span>` +
     fasce.map(f => `<span class="mono">${pct(f.da)}–${pct(f.a)}</span><span class="pair"><i class="a" style="width:${(f.attesa || 0) * 100}%"></i><i class="b" style="width:${f.successi / f.casi * 100}%"></i></span><span class="mono" style="text-align:right">${f.casi}</span>`).join("") +
@@ -945,9 +1021,10 @@ const GARE = {};
 function caricaGara(n) {
   if (GARE[n] !== undefined) return;
   GARE[n] = null;
-  fetch(MAC ? `/api/gara/${n}` : `gare/${n}.json`, {cache: "no-store"}).then(r => r.ok ? r.json() : false)
-    .then(j => { GARE[n] = j || false; if (view === "r-" + n) render(); })
-    .catch(() => { GARE[n] = false; if (view === "r-" + n) render(); });
+  const mia = () => view === "r-" + n || view === "ese" || view === "ese-" + n;
+  fetch(ANNO_VISTO ? `archivio/${ANNO_VISTO}/gare/${n}.json` : MAC ? `/api/gara/${n}` : `gare/${n}.json`, {cache: "no-store"}).then(r => r.ok ? r.json() : false)
+    .then(j => { GARE[n] = j || false; if (mia()) render(); })
+    .catch(() => { GARE[n] = false; if (mia()) render(); });
 }
 function vRound(n) {
   const r = (D.calendario || []).find(x => x.round === n);
@@ -961,6 +1038,7 @@ function vRound(n) {
   if (!A) return h + vRoundSemplice(r);
   if (schede.length > 1) h += `<div class="seg" data-seg="rv">${schede.map(([k, t]) => `<button data-v="${k}" aria-pressed="${k === sel}">${t}</button>`).join("")}</div>`;
   const X = A[sel];
+  if (A.ese) h += `<p style="margin:0 0 14px"><a class="more" style="margin:0" href="#ese-${n}">E se la griglia fosse stata diversa? Prova nel simulatore</a></p>`;
   return h + (sel.startsWith("qualifica") ? vQualifica(X) : vCorsa(X, r, n));
 }
 function vRoundSemplice(r) {
@@ -1031,8 +1109,145 @@ function vRecord() {
   return h;
 }
 
+// ------------------------------------------------------------------ riepilogo della stagione finita
+const linkP = s => `<a href="#p-${esc(s)}" style="text-decoration:none">${drv(s)}</a>`;
+function vStagione() {
+  const S = D.riassunto, N = S.numeri, nomeGP = rd => S.nomi[rd] || "round " + rd;
+  const pt = s => ((D.titolo.piloti || []).find(x => x.sigla === s) || {}).punti || 0;
+  const I = !ANNO_VISTO && D.inverno && D.inverno.gp.length ? D.inverno : null;
+  const vit = Object.fromEntries(S.vincitori);
+  let h = `<section class="hero"><div><div class="eyebrow"><span class="lab">Stagione ${D.anno} finita · ${N.gare} gare</span></div>
+    <h1 style="font-size:clamp(34px,6.6vw,64px)">${esc(cognome(S.campione))} <span style="color:var(--red)">campione</span></h1>
+    <div class="sub">${esc(nomeP(S.campione))} chiude con ${num(pt(S.campione), 0)} punti, ${num(pt(S.campione) - pt(S.secondo), 0)} più di ${esc(nomeP(S.secondo))}, e ${vit[S.campione] || 0} vittorie.${S.deciso ? ` Il titolo si è deciso al round ${S.deciso} di ${D.calendario.length} (${esc(nomeGP(S.deciso))}).` : ""} ${esc(S.campione_costruttori)} è campione costruttori${S.deciso_costruttori ? `, dal round ${S.deciso_costruttori} (${esc(nomeGP(S.deciso_costruttori))})` : ""}.</div>
+    ${I ? `<div class="cd" id="cd"></div>` : ""}</div>${fotoUrl(S.campione, 4) ? `<a class="hero-foto" href="#p-${esc(S.campione)}" style="--c:${col((PIL[S.campione] || {}).squadra)}"><img src="${esc(fotoUrl(S.campione, 4))}" alt="${esc(nomeP(S.campione))}"></a>` : ""}</section>`;
+  h += `<div class="kpis" style="margin-top:22px"><div class="kpi"><b>${S.vincitori.length}</b><span>vincitori diversi</span></div><div class="kpi"><b>${N.sc}</b><span>safety car, più ${N.vsc} virtual</span></div><div class="kpi"><b>${N.rosse}</b><span>bandiere rosse</span></div><div class="kpi"><b>${N.ritiri}</b><span>ritiri</span></div><div class="kpi"><b>${N.bagnate}</b><span>gare con pioggia</span></div><div class="kpi"><b>${num(N.sorpassi / N.gare, 0)}</b><span>sorpassi a gara, pit stop compresi</span></div></div>`;
+  // chi comandava
+  h += `<h2>Chi comandava il mondiale <small>dopo ogni gara</small></h2><section class="panel"><div class="testa">${S.leader.map(([s, a, b]) => `<span style="flex:${b - a + 1};--c:${col((PIL[s] || {}).squadra)}" title="${esc(nomeP(s))}: dal round ${a} al ${b}">${esc(s)}</span>`).join("")}</div><p class="note">${S.leader.map(([s, a, b]) => `${esc(cognome(s))} ${a === b ? `al round ${a}` : `dal round ${a} al ${b}`}`).join(", ")}. L'andamento dei punti è nella scheda <a href="#mondiale">Mondiale</a>.</p></section>`;
+  // gare chiave
+  const c1 = esc(cognome(S.campione)), c2 = esc(cognome(S.secondo));
+  const frase = (m, g) => {
+    const v = esc(cognome(g.vince));
+    if (m.tipo === "svolta") return ["Il salto più grande", `${c1} guadagna ${num(m.punti, 0)} punti su ${c2} in un solo weekend: il vantaggio passa da ${num(m.prima, 0)} a ${num(m.dopo, 0)}.`];
+    if (m.tipo === "colpo") return ["Il colpo di chi insegue", `${c2} recupera ${num(m.punti, 0)} punti a ${c1}, più che in ogni altro weekend: il distacco scende a ${num(m.dopo, 0)}.`];
+    if (m.tipo === "comando") return ["Il sorpasso in classifica", `${c1} passa in testa al mondiale al posto di ${esc(cognome(m.prima))} e ci resta fino alla fine.`];
+    if (m.tipo === "titolo") return ["Il titolo", `Dopo questa gara nessuno può più raggiungere ${c1}.`];
+    if (m.tipo === "sorpresa") return ["La sorpresa", `Il pronostico dava a ${v} il ${pct(m.probabilita)} di vincere: la vittoria meno prevista dell'anno.`];
+    if (m.tipo === "rimonta") return ["La rimonta", `${v} vince partendo ${m.griglia}°, più indietro di ogni altro vincitore.`];
+    return ["L'arrivo più ravvicinato", `${v} vince per ${num(m.distacco, 3)} secondi.`];
+  };
+  h += `<h2>Le gare chiave</h2><div class="chiave">${S.gare.map(g => `<a href="#r-${g.round}" style="--c:${col((PIL[g.vince] || {}).squadra)}"><span class="lab">Round ${g.round} · vince ${esc(cognome(g.vince))}</span><span class="gn">${esc(nomeGP(g.round))}</span>${g.motivi.map(m => { const [t, x] = frase(m, g); return `<p><b>${t}.</b> ${x}</p>`; }).join("")}</a>`).join("")}</div>`;
+  // duelli
+  const cop = ([a, b]) => `<span class="n">${a >= b ? `<b>${num(a, 0)}</b>` : `<span>${num(a, 0)}</span>`}–${b >= a ? `<b>${num(b, 0)}</b>` : `<span>${num(b, 0)}</span>`}</span>`;
+  h += `<h2>Duelli tra compagni <small>i due piloti con più gare in ogni squadra</small></h2><section class="panel"><div class="duel2"><div class="th"><span>Squadra</span><span>Punti</span><span>Qualifica</span><span>Gara</span></div>${S.duelli.map(d => `<div style="--c:${col(d.squadra)}"><span class="drv"><i class="liv"></i><b>${esc(d.a)}–${esc(d.b)}</b></span>${cop(d.punti)}${cop(d.qualifica)}${cop(d.gara)}</div>`).join("")}</div><p class="note">Il primo numero è del primo pilota. Qualifica: quante volte è stato davanti. Gara: quante volte ha chiuso davanti, quando hanno finito tutti e due.</p></section>`;
+  // meglio e peggio del previsto
+  const lista = (xs, cl) => `<div class="rec">${xs.map(([s, m], i) => `<a href="#p-${esc(s)}"><span class="k">${i + 1}</span><span>${drv(s, true, true)}</span><span class="v ${cl}">${segno(m, 1)}</span></a>`).join("") || '<p class="muted">Nessuno</p>'}</div>`;
+  h += `<h2>Rispetto al pronostico <small>posizioni di differenza, in media, tra arrivo vero e arrivo previsto</small></h2><div class="cols"><section class="panel"><h3>Meglio del previsto</h3>${lista(S.sorprese.meglio, "up")}</section><section class="panel"><h3>Peggio del previsto</h3>${lista(S.sorprese.peggio, "dn")}</section></div><p class="note">Contano anche i ritiri: chi non arriva in fondo perde posizioni.</p>`;
+  const pr = (x, ok) => `<a href="#r-${x.round}"><span class="k">${x.round}</span><span><b>${esc(x.gp)}</b> <span class="small muted">${x.evento === "Sprint" ? "sprint" : "gara"} · ${ok ? `vince ${esc(x.vince)}, il favorito` : `favorito ${esc(x.favorito)}, vince ${esc(x.vince)}`}${x.ricostruita ? " · ricostruito" : ""}</span></span><span class="v ${ok ? "up" : "dn"}">${pct(x.p_vince)}</span></a>`;
+  h += `<h2>I pronostici <small>probabilità di vittoria data a chi ha poi vinto</small></h2><div class="cols"><section class="panel"><h3>I più centrati</h3><div class="rec">${S.pronostici.presi.map(x => pr(x, true)).join("")}</div></section><section class="panel"><h3>I più lontani</h3><div class="rec">${S.pronostici.mancati.map(x => pr(x, false)).join("")}</div></section></div><p class="note">Tutti gli altri sono nello <a href="#storico">Storico</a>.</p>`;
+  if (I) h += `<h2>Si riparte nel ${I.anno} <small>${I.gare} Gran Premi, date di OpenF1: possono ancora cambiare</small></h2><div class="gpgrid">${I.gp.slice(0, 6).map((g, i) => `<div class="gpc ${i ? "" : "next"}"><span class="rn">${i + 1}</span>${g.mappa ? `<svg class="mini" viewBox="0 0 100 100" aria-hidden="true"><path d="${g.mappa}"/></svg>` : ""}<span class="top"><span class="mono small">${esc(`${fmt(g.inizio, fmt(g.inizio, {month: "short"}) === fmt(g.gara, {month: "short"}) ? {day: "numeric"} : {day: "numeric", month: "short"})}–${fmt(g.gara, {day: "numeric", month: "short"})}`)}</span>${g.sprint ? '<span class="pill sprint">Sprint</span>' : ""}</span><span class="gn">${esc(g.nome)}</span><span class="small muted cir">${esc(g.luogo || g.circuito)}</span></div>`).join("")}</div>`;
+  return h;
+}
+
+// ------------------------------------------------------------------ e se…?
+// la stessa simulazione di model.simula, rifatta qui: si parte dai numeri noti prima del via e si cambia la griglia, la
+// pioggia o la safety car. Il seme è fisso: tra «prima» e «dopo» cambia solo quello che hai cambiato tu
+/*SIM*/
+function simulaEse(X, {griglia, pioggia, sc, fuori = []}, n = 12000) {
+  const sprint = X.evento === "Sprint", P = X.par, C = X.circ, lim = (x, a, b) => Math.min(Math.max(x, a), b);
+  let seme = 20261222;
+  const caso = () => { seme = seme + 0x6D2B79F5 | 0; let t = Math.imul(seme ^ seme >>> 15, 1 | seme); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const gauss = () => Math.sqrt(-2 * Math.log(1 - caso())) * Math.cos(2 * Math.PI * caso());
+  const nomi = Object.keys(X.pil), chi = griglia.filter(s => X.pil[s]).concat(nomi.filter(s => !griglia.includes(s))).filter(s => !fuori.includes(s));
+  const rv = nomi.reduce((o, s) => { const {q, r} = X.pil[s]; o[s] = r != null && q != null ? .65 * r + .35 * q : r ?? q; return o; }, {});
+  const team = [...new Set(nomi.map(s => X.pil[s].squadra))];
+  const rho = lim(C.rho, .2, .93), rm = lim(C.rho_media, .2, .9);
+  const cg = P.kg * (rho / (1 - rho)) / (rm / (1 - rm)) * (sprint ? .8 : 1), durata = sprint ? 1850 : 5500;
+  const psc = sc == null ? C.p_sc * (sprint ? .45 : 1) : sc;
+  const conta = Object.fromEntries(chi.map(s => [s, {vince: 0, podio: 0, pos: 0}]));
+  for (let i = 0; i < n; i++) {
+    const forma = {}; for (const t of team) forma[t] = gauss() * P.sw;
+    const bagnato = caso() < pioggia, neutra = caso() < psc, sr = P.sr * (bagnato ? 2.3 : 1), fine = [], persi = [];
+    // i numeri casuali sono di ogni pilota, non della sua casella: spostarne uno non cambia la fortuna degli altri
+    const dadi = {}; for (const s of nomi) dadi[s] = [caso(), gauss(), gauss(), gauss()];
+    chi.forEach((s, k) => {
+      const d = dadi[s], p = X.pil[s];
+      if (d[0] < p.ritiro * (sprint ? .4 : 1) + (bagnato ? .04 : 0)) { persi.push(s); return; }
+      let x = (rv[s] + forma[p.squadra] + d[1] * sr) / 100 * durata;
+      if (neutra) x = x * .6 + d[2] * 4;
+      fine.push([x + k * cg * (bagnato ? .8 : 1) + d[3] * P.s1, s]);
+    });
+    fine.sort((a, b) => a[0] - b[0]);
+    fine.forEach(([, s], k) => { const c = conta[s]; if (!k) c.vince++; if (k < 3) c.podio++; c.pos += k + 1; });
+    persi.forEach((s, k) => { conta[s].pos += fine.length + k + 1; });
+  }
+  for (const c of Object.values(conta)) { c.vince /= n; c.podio /= n; c.pos /= n; }
+  return conta;
+}
+/*FINE SIM*/
+let ESE = {};   // la prova in corso: round, evento, griglia cambiata, esclusi, pioggia, safety car
+function gareEse() {
+  const out = [], P = D.prossimo;
+  if (!D.conclusa && P) for (const [n, x] of Object.entries(P.pronostici || {})) if (x.ese) out.push([`p-${n}`, `${P.nome} · ${n.toLowerCase()} (prossima)`]);
+  return out.concat((D.gare_analizzate || []).slice().reverse().flatMap(rd => {
+    const r = D.calendario.find(c => c.round === rd);
+    return r && r.vincitore ? [[`${rd}-Gara`, `${r.nome} · gara`]].concat(r.sprint ? [[`${rd}-Sprint`, `${r.nome} · sprint`]] : []) : [];
+  }));
+}
+function vEse() {
+  const G = gareEse();
+  let h = `<section class="hero uno"><div><div class="eyebrow"><span class="lab">Simulatore ${D.anno}</span></div><h1 style="font-size:clamp(34px,6.6vw,64px)">E se…?</h1><div class="sub">Cambia la griglia, aggiungi la pioggia o togli un pilota: la gara viene rifatta 12.000 volte con quello che si sapeva prima del via.</div></div></section>`;
+  if (!G.length) return h + `<div class="empty">Il simulatore si apre dopo la prima gara della stagione.</div>`;
+  if (!G.some(([k]) => k === ESE.k)) ESE = {k: (G.find(([k]) => k === (view.split("-")[1] || "") + "-Gara") || G[0])[0]};
+  const futura = ESE.k.startsWith("p-"), ev = ESE.k.split("-")[1], rd = futura ? null : +ESE.k.split("-")[0];
+  let X = null;
+  if (futura) X = D.prossimo.pronostici[ev].ese;
+  else if (GARE[rd] === undefined || GARE[rd] === null) caricaGara(rd);
+  else X = ((GARE[rd] || {}).ese || {})[ev];
+  const scelta = `<div class="campo"><label for="eseg">Gara</label><select id="eseg">${G.map(([k, n]) => `<option value="${k}" ${k === ESE.k ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></div>`;
+  if (!X) return h + `<section class="panel" style="margin-top:18px">${scelta}<p class="muted">${!futura && !GARE[rd] && GARE[rd] !== false ? "Carico la gara…" : "Per questa corsa mancano i dati di partenza: scegline un'altra."}</p></section>`;
+  // senza qualifica la griglia di partenza è l'ordine di passo in qualifica
+  const base = (X.griglia || Object.keys(X.pil).sort((a, b) => (X.pil[a].q ?? 9) - (X.pil[b].q ?? 9))).filter(s => X.pil[s]);
+  const g = ESE.griglia || base, fuori = ESE.fuori || [], pg = ESE.pioggia ?? X.pioggia ?? 0, sc = ESE.sc ?? null;
+  const cambiato = g.join() !== base.join() || fuori.length || pg !== (X.pioggia ?? 0) || sc !== null;
+  if (ESE.prima === undefined || ESE.di !== ESE.k) { ESE.prima = simulaEse(X, {griglia: base, pioggia: X.pioggia ?? 0, sc: null}); ESE.di = ESE.k; }
+  const dopo = cambiato ? simulaEse(X, {griglia: g, pioggia: pg, sc, fuori}) : ESE.prima, prima = ESE.prima;
+  const righe = Object.keys(X.pil).filter(s => dopo[s] || prima[s]).sort((a, b) => ((dopo[b] || {}).vince || 0) - ((dopo[a] || {}).vince || 0) || prima[b].vince - prima[a].vince).slice(0, 10);
+  const mx = Math.max(...righe.flatMap(s => [(dopo[s] || {}).vince || 0, prima[s].vince]));
+  const diff = d => Math.abs(d) < .005 ? '<span class="muted">=</span>' : `<span class="${d > 0 ? "up" : "dn"}">${d > 0 ? "+" : "−"}${num(Math.abs(d) * 100, 0)} pt</span>`;
+  const vero = futura ? null : ((D.storico.voci || []).find(v => v.round === rd && (v.evento === "Race") === (ev === "Gara")) || {}).ordine;
+  h += `<div class="ese" style="margin-top:18px"><section class="panel com">${scelta}
+      <div class="campo"><label for="esep">Pioggia <span class="mono">${num(pg * 100, 0)}%</span></label><input type="range" id="esep" min="0" max="100" step="5" value="${Math.round(pg * 100)}"></div>
+      <div class="campo"><span class="t">Safety car</span><div class="seg" id="eses"><button data-sc="" aria-pressed="${sc === null}">Come al solito qui</button><button data-sc="0" aria-pressed="${sc === 0}">No</button><button data-sc="1" aria-pressed="${sc === 1}">Sì</button></div></div>
+      <button class="azz" id="esez" ${cambiato ? "" : "disabled"}>Torna alla gara vera</button></section>
+    <section class="panel gri"><h3>Griglia</h3><div class="grd">${g.map((s, i) => `<div><span class="p ${i ? "" : "p1"}">${i + 1}</span><span class="${fuori.includes(s) ? "via" : ""}">${drv(s, true)}</span><button data-su="${esc(s)}" ${i ? "" : "disabled"} aria-label="Sposta ${esc(s)} avanti">↑</button><button data-giu="${esc(s)}" ${i < g.length - 1 ? "" : "disabled"} aria-label="Sposta ${esc(s)} indietro">↓</button><button data-via="${esc(s)}" aria-pressed="${fuori.includes(s)}" aria-label="${fuori.includes(s) ? "Fai correre" : "Togli"} ${esc(s)}">${fuori.includes(s) ? "+" : "×"}</button></div>`).join("")}</div></section>
+    <section class="panel ris"><h3>Probabilità di vittoria</h3><div class="esr">${righe.map(s => { const a = prima[s].vince, b = (dopo[s] || {}).vince || 0; return `<div style="--c:${col((PIL[s] || {}).squadra || X.pil[s].squadra)}">${drv(s)}<span class="tr"><i style="width:${b / mx * 100}%"></i>${cambiato ? `<u style="left:${a / mx * 100}%"></u>` : ""}</span><span class="v">${pct(b)}</span><span class="d">${cambiato ? diff(b - a) : ""}</span></div>`; }).join("")}</div>
+      <p class="note">${cambiato ? "La riga verticale è la probabilità di partenza, a destra la differenza in punti percentuali." : "Tocca le frecce per spostare un pilota, la × per toglierlo dalla gara."}${vero ? ` Com'è andata davvero: ${vero.slice(0, 3).map(esc).join(", ")}.` : ""}</p>
+      <p class="note">${X.griglia ? "La griglia di partenza è l'ordine della qualifica, senza penalità." : "La qualifica non c'è ancora: la griglia è l'ordine previsto."} È una stima: dice quanto conta una modifica, non che cosa sarebbe successo. ${futura ? "" : "Le percentuali sono ricalcolate con il modello di oggi, quindi possono differire un po' da quelle dello Storico."}</p></section></div>`;
+  return h;
+}
+function bindEse() {
+  const s = $("#eseg");
+  if (!s) return;
+  const X = ESE.k.startsWith("p-") ? D.prossimo.pronostici[ESE.k.slice(2)].ese : ((GARE[+ESE.k.split("-")[0]] || {}).ese || {})[ESE.k.split("-")[1]];
+  const rifai = fuoco => { const y = scrollY; render(); scrollTo(0, y); const el = fuoco && $(fuoco); if (el && !el.disabled) el.focus({preventScroll: true}); };
+  s.onchange = () => { ESE = {k: s.value}; rifai("#eseg"); };
+  if (!X || !$("#esep")) return;
+  const lista = () => ESE.griglia || [...document.querySelectorAll("[data-su]")].map(b => b.dataset.su);
+  const sposta = (chi, d) => { const g = [...lista()], i = g.indexOf(chi); [g[i], g[i + d]] = [g[i + d], g[i]]; ESE.griglia = g; };
+  $("#esep").oninput = e => { e.target.previousElementSibling.lastElementChild.textContent = e.target.value + "%"; };
+  $("#esep").onchange = e => { ESE.pioggia = e.target.value / 100; rifai("#esep"); };
+  document.querySelectorAll("#eses button").forEach(b => b.onclick = () => { ESE.sc = b.dataset.sc === "" ? null : +b.dataset.sc; rifai(`#eses [data-sc="${b.dataset.sc}"]`); });
+  document.querySelectorAll("[data-su]").forEach(b => b.onclick = () => { sposta(b.dataset.su, -1); rifai(`[data-su="${b.dataset.su}"]`); });
+  document.querySelectorAll("[data-giu]").forEach(b => b.onclick = () => { sposta(b.dataset.giu, 1); rifai(`[data-giu="${b.dataset.giu}"]`); });
+  document.querySelectorAll("[data-via]").forEach(b => b.onclick = () => { const f = ESE.fuori || []; ESE.fuori = f.includes(b.dataset.via) ? f.filter(x => x !== b.dataset.via) : [...f, b.dataset.via]; rifai(`[data-via="${b.dataset.via}"]`); });
+  $("#esez").onclick = () => { ESE = {k: ESE.k, prima: ESE.prima, di: ESE.di}; rifai("#eseg"); };
+}
+
 // ------------------------------------------------------------------ eventi
 function bind() {
+  const an = $("#anni");
+  if (an) an.onchange = () => apriStagione(+an.value);
+  bindEse();
   document.querySelectorAll("tr[data-go]").forEach(tr => tr.onclick = () => location.hash = tr.dataset.go);
   document.querySelectorAll("[data-seg]").forEach(g => g.querySelectorAll("button").forEach(b => b.onclick = () => {
     sub[g.dataset.seg] = b.dataset.i != null ? +b.dataset.i : b.dataset.v; render();
@@ -1046,7 +1261,7 @@ function bind() {
 (async () => {
   if (await carica()) { await caricaLive(); render(); }
   // sul Mac: dati ogni minuto, live ogni 5 secondi; sul sito: ogni 5 minuti
-  setInterval(async () => { if (await carica() && !document.querySelector("details[open]")) render(); }, MAC ? 60000 : 300000);
+  setInterval(async () => { if (!ANNO_VISTO && view.split("-")[0] !== "ese" && await carica() && !document.querySelector("details[open]")) render(); }, MAC ? 60000 : 300000);
   if (MAC) setInterval(async () => { const prima = !!LIVE; await caricaLive(); if (view === "live" || prima !== !!LIVE) render(); }, 5000);
 })();
 </script>

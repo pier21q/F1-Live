@@ -19,13 +19,16 @@ DURATA_GARA = 5500.0     # secondi di gara "verde": serve a trasformare i distac
 DURATA_SPRINT = 1850.0
 CARBURANTE = 0.055       # secondi al giro che la macchina guadagna perché si alleggerisce
 RECENZA = 0.82           # peso di una gara rispetto alla successiva
-PESO_EREDITA = 0.6       # peso del passo di fine stagione scorsa, rispetto a una gara (vedi valuta)
+PESO_EREDITA = 0.6       # peso del passo di fine stagione scorsa, rispetto a una gara (vedi valuta). Provato sugli inizi del
+                         # 2024, 2025 e 2026: aiuta nelle prime due gare, poi non cambia quasi niente
 RITIRO_BASE = 0.07       # 2026, regolamento nuovo: più ritiri del solito
-# Imprevisti che le gare 2026 già corse non bastano a tarare, usati solo per il titolo (sul resto della stagione contano):
+# Imprevisti che le gare già corse non bastano a tarare, usati solo per il titolo (sul resto della stagione contano):
 # penalità in griglia (cambi di power unit, soprattutto a fine stagione), squalifiche o gare saltate per infortunio,
 # e quanto poco sappiamo davvero del passo di ogni pilota (stimato su 16 gare).
 IMPREVISTI = {"penalita_griglia": 0.05, "posti_penalita": 10, "esclusione": 0.007, "incertezza_pilota": 0.06}
-PARAMETRI = {"sq": 0.3, "sr": 0.4, "kg": 3.0, "s1": 4.0, "sw": 0.15}   # sostituiti dalla taratura sulle gare 2026
+# Incertezze scelte su tutte le 116 sprint e gare dal 2023 al 2026 (ricerca/prove.js). Tararle sulla sola stagione in
+# corso, come si faceva nel 2026, dà pronostici un po' peggiori sulle gare successive: sono troppo poche.
+PARAMETRI = {"sq": 0.48, "sr": 0.2, "kg": 5.0, "s1": 4.0, "sw": 0.4}   # sq si ritara durante l'anno (vedi tara)
 
 
 def media(xs):
@@ -719,24 +722,6 @@ def simula_titolo(st, wk, val_fn, storia, par, ritiro, ritiro_base, n_sim=2500, 
 
 # ======================================================================= taratura e storico
 
-def punteggio(prev, ordine, fuori):
-    """Quanto un pronostico ha visto giusto: log-verosimiglianza media su vincitore, podio e punti."""
-    eps = 1e-3
-    tot, n = 0.0, 0
-    if not ordine or ordine[0] in fuori:
-        return None
-    vinc = ordine[0]
-    tot += math.log(max(prev.get(vinc, {}).get("vince", 0), eps))
-    n += 1
-    podio = set(o for o in ordine[:3] if o not in fuori)
-    punti = set(o for o in ordine[:10] if o not in fuori)
-    for s, p in prev.items():
-        for chi, insieme in (("podio", podio), ("punti", punti)):
-            q = min(max(p[chi], eps), 1 - eps)
-            tot += math.log(q if s in insieme else 1 - q) / 6
-    return tot
-
-
 def griglia_da(misure, rd, sess, evento):
     """La griglia di partenza dall'ordine della qualifica (o della qualifica sprint)."""
     nome = "Sprint Qualifying" if evento == "Sprint" else "Qualifying"
@@ -803,12 +788,52 @@ def ingredienti(contesto, w, evento, prima_di):
             "ritiro": ritiro, "ritiro_base": base}
 
 
+# Quante volte chi parte da ogni casella ha vinto o è andato a podio (sprint e gare dal 2023, lisciate; le calcola
+# ricerca/prove.js), quanto pesano nelle probabilità finali e quanto queste vanno rese più nette. Peso ed esponente sono
+# scelti sulle stagioni passate e provati su quelle dopo: le probabilità sono più precise che con la sola simulazione.
+GRIGLIA = {"peso": 0.4, "esponente": 1.1,
+           "vince": [0.6122, 0.1994, 0.0799, 0.0614, 0.0103, 0.0096, 0.0091, 0.0046, 0.0046, 0.0029, 0.0029, 0.0029] + [0.0005] * 10,
+           "podio": [0.8449, 0.7149, 0.4647, 0.4093, 0.2143, 0.1204, 0.0941, 0.0141, 0.0141, 0.0141, 0.0141, 0.0141,
+                     0.0126, 0.0126, 0.0126, 0.0126, 0.0084, 0.0042, 0.0042, 0.002, 0.002, 0.002]}
+
+
+def con_la_griglia(prev, griglia, g=None):
+    """Corregge vittoria e podio della simulazione con la storia delle caselle di partenza. La pagina fa lo stesso
+    conto per «E se…?» (simulaEse): vanno cambiati insieme."""
+    g = g or GRIGLIA
+    if not prev or not griglia or not g["peso"]:
+        return prev
+    w, t, ultima = g["peso"], g["esponente"], len(g["vince"]) - 1
+    posto = {s: min(i, ultima) for i, s in enumerate([s for s in griglia if s in prev])}
+    v = {s: (max(p["vince"], 5e-4) ** (1 - w) * g["vince"][posto.get(s, ultima)] ** w) ** t for s, p in prev.items()}
+    tot = sum(v.values())
+
+    def logit(x):
+        x = min(max(x, 1e-3), 0.999)
+        return math.log(x / (1 - x))
+    lp = {s: t * ((1 - w) * logit(p["podio"]) + w * logit(g["podio"][posto.get(s, ultima)])) for s, p in prev.items()}
+    lo, hi = -10.0, 10.0   # lo spostamento che fa tornare a 3 la somma dei podi
+    for _ in range(40):
+        c = (lo + hi) / 2
+        if sum(1 / (1 + math.exp(-x - c)) for x in lp.values()) > 3:
+            hi = c
+        else:
+            lo = c
+    out = {}
+    for s, p in prev.items():
+        vince = v[s] / tot
+        out[s] = dict(p, vince=vince, podio=max(vince, 1 / (1 + math.exp(-lp[s] - lo))))
+        out[s]["punti"] = max(p["punti"], out[s]["podio"])
+    return out
+
+
 def previsione_evento(contesto, w, evento, prima_di, par, n_sim=6000, seed=1):
     """Pronostico di una sprint o di una gara con i dati disponibili prima di `prima_di`."""
     p = ingredienti(contesto, w, evento, prima_di)
     p["par"] = par
     p["prev"] = simula(p["pil"], evento, p["circ"], par, n_sim=n_sim, griglia=p["griglia"], ritiro=p["ritiro"],
                        ritiro_base=p["ritiro_base"], p_pioggia=p["pioggia"], seed=seed)
+    p["prev"] = con_la_griglia(p["prev"], p["griglia"])
     return p
 
 
@@ -816,6 +841,7 @@ def per_simulatore(p, par=None):
     """I numeri di ingredienti ridotti a quello che serve alla pagina per rifare la simulazione («E se…?»)."""
     return {"evento": p["evento"], "par": par or p["par"], "griglia": p["griglia"], "pioggia": r(p["pioggia"]),
             "circ": {k: r(p["circ"][k]) for k in ("rho", "rho_media", "p_sc")}, "ritiro_base": r(p["ritiro_base"], 4),
+            "caselle": GRIGLIA if GRIGLIA["peso"] else None,
             "pil": {s: {"q": r(v.get("q"), 4), "r": r(v.get("r"), 4), "squadra": v.get("squadra"),
                         "ritiro": r(p["ritiro"].get(v.get("squadra"), p["ritiro_base"]), 4)}
                     for s, v in p["pil"].items() if v.get("q") is not None or v.get("r") is not None}}
@@ -837,39 +863,12 @@ def eventi_finiti(contesto, prima_di=None):
 
 
 def tara(contesto, n_sim=1200, partenza=None):
-    """Sceglie le incertezze del modello che avrebbero previsto meglio le sprint e le gare 2026 già corse (con la
-    griglia vera). Ricerca a passi: parte dai valori dell'ultima taratura e prova a ingrandirli e rimpicciolirli
-    uno alla volta, finché non migliora più."""
+    """L'incertezza della qualifica (sq) che avrebbe previsto meglio le pole della stagione. Le altre incertezze sono
+    quelle di PARAMETRI, scelte su tutte le stagioni."""
     eventi = eventi_finiti(contesto)
-    if len(eventi) < 5:   # inizio stagione: valgono le incertezze della stagione scorsa
-        return dict(PARAMETRI, **(partenza or {})), None
-
-    def voto(par):
-        tot = 0.0
-        for w, ev, s, ordine, fuori in eventi:
-            p = previsione_evento(contesto, w, ev, s["inizio"], par, n_sim=n_sim)
-            sc = punteggio(p["prev"] or {}, ordine, fuori) if p["prev"] else None
-            tot += sc if sc is not None else 0
-        return tot
-
-    par = dict(PARAMETRI, **(partenza or {}))
-    best = voto(par)
-    limiti = {"sr": (0.1, 2.0), "kg": (0.5, 30.0), "sw": (0.0, 0.8), "s1": (0.5, 15.0)}
-    for passo in (1.6, 1.25):
-        migliorato = True
-        giri = 0
-        while migliorato and giri < 4:
-            migliorato, giri = False, giri + 1
-            for k, (lo, hi) in limiti.items():
-                for f in (passo, 1 / passo):
-                    v = min(max(par[k] * f if par[k] else 0.05, lo), hi)
-                    if v == par[k]:
-                        continue
-                    prova = dict(par, **{k: v})
-                    sc = voto(prova)
-                    if sc > best + 0.05:
-                        best, par, migliorato = sc, prova, True
-                        break
+    par = dict(PARAMETRI, sq=(partenza or PARAMETRI)["sq"])
+    if len(eventi) < 5:   # inizio stagione: vale quella della stagione scorsa
+        return par, None
     # incertezza della qualifica: sulle pole vere
     gare = []
     for w, ev, s, ordine, fuori in eventi:
@@ -895,7 +894,7 @@ def tara(contesto, n_sim=1200, partenza=None):
         if sc > qbest + 0.05:
             sq, qbest = v, sc
     par["sq"] = sq
-    return {k: round(v, 3) for k, v in par.items()}, {"eventi": len(eventi), "punteggio": round(best, 2)}
+    return {k: round(v, 3) for k, v in par.items()}, {"eventi": len(eventi)}
 
 
 def voce_storico(w, ev, prev, ordine=None, fuori=None, ricostruita=False, at=None, griglia=None):

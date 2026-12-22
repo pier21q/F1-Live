@@ -559,7 +559,7 @@ function semaforo() {
   setTimeout(() => luci.forEach(l => l.classList.remove("on")), 500 + 5 * 650 + 650);
 }
 function footer() {
-  return `<footer>Dati: Jolpica (risultati e classifiche), OpenF1 (giri, gomme, box, direzione gara), Open-Meteo (meteo), MultiViewer (tracciati). Orari in ora italiana. I pronostici sono stime statistiche tarate su ${num((D.modello || {}).tarato_su ?? 0, 0)} sprint e gare del ${D.anno}, non certezze.</footer>`;
+  return `<footer>Dati: Jolpica (risultati e classifiche), OpenF1 (giri, gomme, box, direzione gara), Open-Meteo (meteo), MultiViewer (tracciati). Orari in ora italiana. I pronostici sono stime statistiche, provate sulle sprint e gare dal 2023: non sono certezze.</footer>`;
 }
 window.addEventListener("hashchange", () => { render(); scrollTo(0, 0); });
 
@@ -706,7 +706,7 @@ function vPronostico() {
     `</tbody></table></div></section>`;
   const sq = X.squadre || [];
   h += `<h2>Punti attesi per squadra</h2><section class="panel"><div class="bars">${sq.map(([s, v]) => `<div class="bar" style="--c:${col(s)}"><span>${team(s)}</span><span class="tr"><i style="width:${v / (sq[0][1] || 1) * 100}%"></i></span><span class="v">${num(v, 1)}</span></div>`).join("")}</div></section>`;
-  h += `<p class="note">Come funziona: il passo in qualifica e in gara di squadre e piloti (distacco percentuale dalla mediana del gruppo, con più peso alle gare recenti), corretto per il tipo di circuito e con le sessioni già corse del weekend; poi migliaia di gare simulate con griglia, difficoltà di sorpasso, safety car, pioggia e ritiri. Le incertezze sono tarate sulle gare ${D.anno} già corse.</p>`;
+  h += `<p class="note">Come funziona: il passo in qualifica e in gara di squadre e piloti (distacco percentuale dalla mediana del gruppo, con più peso alle gare recenti), corretto per il tipo di circuito e con le sessioni già corse del weekend; poi migliaia di gare simulate con griglia, difficoltà di sorpasso, safety car, pioggia e ritiri. Dopo la qualifica conta anche quante volte, dal 2023, si è vinto partendo da ogni casella.</p>`;
   return h;
 }
 
@@ -900,7 +900,8 @@ function vStorico() {
     const riga = (nome, v, n, c) => `<div class="bar" style="--c:${c}"><span>${nome}</span><span class="tr"><i style="width:${v / n * 100}%"></i></span><span class="v">${v}/${n}</span></div>`;
     const dv = R.favorito_vince - R.pole_vince;
     h += `<h2>Meglio della pole? <small>vittorie del favorito contro vittorie di chi partiva davanti, solo pronostici fissati al via</small></h2><section class="panel"><div class="bars">${riga("Favorito dell'app", R.favorito_vince, R.eventi, "var(--red)")}${riga("Chi parte davanti", R.pole_vince, R.con_griglia, "var(--ink)")}</div>
-      <p class="note">${dv > 0 ? `L'app ha indovinato ${dv} ${dv === 1 ? "vittoria" : "vittorie"} in più che puntando sempre su chi parte davanti.` : dv < 0 ? `Puntando sempre su chi parte davanti si sarebbero indovinate ${-dv} ${dv === -1 ? "vittoria" : "vittorie"} in più.` : "Finora l'app indovina quanto chi punta sempre su chi parte davanti."} ${R.eventi < 30 ? "Sono poche corse: la differenza può essere solo fortuna." : ""}${RR.con_griglia ? ` Nelle corse ricostruite: favorito ${RR.favorito_vince} su ${RR.eventi}, chi partiva davanti ${RR.pole_vince} su ${RR.con_griglia}.` : ""}</p></section>`;
+      <p class="note">${dv > 0 ? `L'app ha indovinato ${dv} ${dv === 1 ? "vittoria" : "vittorie"} in più che puntando sempre su chi parte davanti.` : dv < 0 ? `Puntando sempre su chi parte davanti si sarebbero indovinate ${-dv} ${dv === -1 ? "vittoria" : "vittorie"} in più.` : "Finora l'app indovina quanto chi punta sempre su chi parte davanti."} ${R.eventi < 30 ? "Sono poche corse: la differenza può essere solo fortuna." : ""}${RR.con_griglia ? ` Nelle corse ricostruite: favorito ${RR.favorito_vince} su ${RR.eventi}, chi partiva davanti ${RR.pole_vince} su ${RR.con_griglia}.` : ""}</p>
+      <p class="note">La prova più lunga: rifacendo i pronostici di 88 sprint e gare dal 2024 al 2026 con i soli dati di prima del via, il favorito dell'app ha vinto 46 volte, chi partiva davanti 53. Per indovinare solo il vincitore, puntare sulla pole è almeno altrettanto valido; l'app serve a dire quanto è probabile, per tutti i piloti.</p></section>`;
   }
   const fasce = (R.fasce || []).filter(f => f.casi);
   h += `<h2>Quanto fidarsi <small>probabilità di podio data contro quante volte il podio è arrivato davvero, solo pronostici fissati al via</small></h2><section class="panel"><div class="cal2"><span class="lab">Fascia</span><span class="lab"><span style="display:inline-block;width:10px;height:7px;background:var(--muted);opacity:.55"></span> prevista &nbsp; <span style="display:inline-block;width:10px;height:7px;background:var(--ink)"></span> successa</span><span class="lab" style="text-align:right">Casi</span>` +
@@ -1181,6 +1182,15 @@ function simulaEse(X, {griglia, pioggia, sc, fuori = []}, n = 12000) {
     persi.forEach((s, k) => { conta[s].pos += fine.length + k + 1; });
   }
   for (const c of Object.values(conta)) { c.vince /= n; c.podio /= n; c.pos /= n; }
+  return X.caselle ? conLaGriglia(conta, chi, X.caselle) : conta;
+}
+// come model.con_la_griglia: la storia di ogni casella di partenza corregge vittoria e podio
+function conLaGriglia(conta, chi, {peso: w, esponente: t, vince, podio}) {
+  const ultima = vince.length - 1, logit = x => { x = Math.min(Math.max(x, 1e-3), .999); return Math.log(x / (1 - x)); };
+  const v = {}, l = {}; let tot = 0, lo = -10, hi = 10;
+  chi.forEach((s, i) => { const k = Math.min(i, ultima), c = conta[s]; tot += v[s] = (Math.max(c.vince, 5e-4) ** (1 - w) * vince[k] ** w) ** t; l[s] = t * ((1 - w) * logit(c.podio) + w * logit(podio[k])); });
+  for (let i = 0; i < 40; i++) { const m = (lo + hi) / 2; if (chi.reduce((a, s) => a + 1 / (1 + Math.exp(-l[s] - m)), 0) > 3) hi = m; else lo = m; }
+  for (const s of chi) { conta[s].vince = v[s] / tot; conta[s].podio = Math.max(conta[s].vince, 1 / (1 + Math.exp(-l[s] - lo))); }
   return conta;
 }
 /*FINE SIM*/

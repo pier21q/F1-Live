@@ -30,7 +30,7 @@ from fonti import Fonti, NonDisponibile, completa_sigle, iso, ts
 
 ROOT = Path(__file__).resolve().parent
 PORT = int(os.environ.get("F1LIVE_PORT") or 8781)   # Serie A Live usa 8765 e seguenti, una per campionato
-VERSIONE = "2026-12-22.1"
+VERSIONE = "2026-12-22.2"
 CLOUD = "--cloud" in sys.argv
 ANNO = None            # la stagione in corso: la decide scegli_anno, non si scrive a mano
 ANNO_FISSO = int(os.environ.get("F1LIVE_ANNO") or 0)
@@ -261,10 +261,10 @@ def calcola(adesso=None, ritara=False):
     # taratura delle incertezze: quando c'è una gara nuova
     finiti = len(model.eventi_finiti(contesto))
     par_file = leggi(FILE_PARAMETRI) or {}
-    if ritara or par_file.get("eventi") != finiti or par_file.get("anno", ANNO) != ANNO:
+    if ritara or par_file.get("eventi") != finiti or par_file.get("anno", ANNO) != ANNO or par_file.get("base") != model.PARAMETRI:
         log("Taratura del modello sulle gare già corse...")
         par, info = model.tara(contesto, partenza=par_file.get("par"))
-        par_file = {"par": par, "eventi": finiti, "info": info, "at": adesso, "anno": ANNO}
+        par_file = {"par": par, "eventi": finiti, "info": info, "at": adesso, "anno": ANNO, "base": model.PARAMETRI}
         scrivi(FILE_PARAMETRI, par_file)
         log(f"Taratura: {par}")
     par = par_file.get("par") or dict(model.PARAMETRI)
